@@ -474,6 +474,113 @@
     }
   }
 }
+@keyframes map_attack_march_1 {
+  0%, 100% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  4% {
+    opacity: 1;
+  }
+  12% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+}
+@keyframes map_attack_march_2 {
+  0%, 20%, 100% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  24% {
+    opacity: 1;
+  }
+  28% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  70% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  74% {
+    opacity: 1;
+  }
+  78% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+}
+@keyframes map_attack_march_3 {
+  0%, 12%, 100% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  16% {
+    opacity: 1;
+  }
+  20% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  35% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  39% {
+    opacity: 1;
+  }
+  43% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  66% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  70% {
+    opacity: 1;
+  }
+  74% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  85% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  88% {
+    opacity: 1;
+  }
+  91% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+}
+@keyframes map_attack_march_4 {
+  0%, 7%, 100% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  10% {
+    opacity: 1;
+  }
+  14% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  23% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  26% {
+    opacity: 1;
+  }
+  30% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  48% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  51% {
+    opacity: 1;
+  }
+  55% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  73% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+  76% {
+    opacity: 1;
+  }
+  80% {
+    opacity: var(--atk-base-op, 0.45);
+  }
+}
 @property --tw-border-style {
   syntax: "*";
   inherits: false;

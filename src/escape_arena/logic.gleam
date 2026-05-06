@@ -192,7 +192,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   }
 }
 
-(xs: List(Bool), id: PlayerId) -> List(Bool) {
+fn toggle_viz(xs: List(Bool), id: PlayerId) -> List(Bool) {
   let idx = geometry.id_int(id)
   list.index_map(xs, fn(on, ix) {
     case ix == idx {

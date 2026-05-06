@@ -25,7 +25,7 @@ pub fn arena_features(
       corpse_rings(snapshot.agents, escaped),
       sensor_rings(snapshot.agents, escaped, viz_r10, viz_r30),
     ])
-  let guides = intent_guides(
+  let #(move_guides, aim_attacks) = intent_guides(
     snapshot.agents,
     escaped,
     decisions,
@@ -38,7 +38,13 @@ pub fn arena_features(
     let exit_sels = list.map(snapshot.extractions, extraction_selectable)
     list.append(exit_sels, agents_sel)
   }
-  sm.Features(lines: [], attack_lines: [], guides:, rings:, selectables:)
+  sm.Features(
+    lines: [],
+    attack_lines: aim_attacks,
+    guides: move_guides,
+    rings:,
+    selectables:,
+  )
 }
 
 fn to_grid_cell(c: Cell) -> sm.Cell {
@@ -51,7 +57,7 @@ fn extraction_selectable(pair: #(PlayerId, Cell)) -> sm.Selectable {
   sm.Selectable(
     id: "extraction-" <> int.to_string(i),
     position: to_grid_cell(ext),
-    color: "#e5e5e5",
+    color: examples.demo_player_color(i),
     opacity: 0.95,
     style: sm.Square,
     label: "E" <> int.to_string(i),
@@ -151,14 +157,15 @@ fn intent_guides(
   decisions: DecisionState,
   map_width: Int,
   map_height: Int,
-) -> List(sm.Line) {
-  list.flat_map(decisions.by_agent, fn(pair) {
+) -> #(List(sm.Line), List(sm.AttackLine)) {
+  list.fold(decisions.by_agent, #([], []), fn(acc, pair) {
     let #(pid, act) = pair
+    let #(lines_acc, attacks_acc) = acc
     case list.find(agents, fn(a) { a.id == pid }) {
-      Error(_) -> []
+      Error(_) -> acc
       Ok(body) ->
         case body.hp > 0 && !list.contains(escaped, pid) {
-          False -> []
+          False -> acc
           True -> {
             let i = geometry.id_int(pid)
             let hex = examples.demo_player_color(i)
@@ -186,16 +193,18 @@ fn intent_guides(
                 case list.find(agents, fn(a) { a.id == t }) {
                   Error(_) -> []
                   Ok(tg) -> [
-                    sm.Line(
+                    examples.aim_attack_mark(
                       to_grid_cell(from),
                       to_grid_cell(tg.cell),
                       hex,
-                      0.78,
                     ),
                   ]
                 }
             }
-            list.append(move_ln, aim_ln)
+            #(
+              list.append(lines_acc, move_ln),
+              list.append(attacks_acc, aim_ln),
+            )
           }
         }
     }
