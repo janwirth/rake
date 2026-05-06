@@ -1,0 +1,567 @@
+import escape_arena/arena_map_features
+import escape_arena/geometry
+import escape_arena/pipeline
+import escape_arena/sensor
+import escape_arena/state as sim
+import escape_arena/types.{
+  type AgentAction, type AgentSensorFrame, type AttackIntent,
+  type DecisionState, type Dir8, type MoveIntent, type PlayerId, AgentAction,
+  DecisionState, E, N, NE, NW, NoAttack, PlayerId as Pid, S, SE, SW, Stay,
+  Step, Target, W,
+}
+import gleam/float
+import gleam/int
+import gleam/list
+import gleam/order
+import gleam/string
+import lustre/attribute
+import lustre/element.{type Element, fragment, map}
+import lustre/element/html
+import lustre/event
+import map_renderer/project as sg_project
+import map_renderer/types as mr_types
+import map_renderer/view as sg_view
+
+pub type Model {
+  Model(
+    sim: sim.SimState,
+    decisions: DecisionState,
+    viz_r10: List(Bool),
+    viz_r30: List(Bool),
+    selected: PlayerId,
+  )
+}
+
+pub opaque type Message {
+  UserClickedStep
+  UserSelectedPlayer(PlayerId)
+  UserStrategyMapPicked(String)
+  UserToggledR10(PlayerId)
+  UserToggledR30(PlayerId)
+  UserPickedMove(PlayerId, MoveIntent)
+  UserPickedAttack(PlayerId, AttackIntent)
+  DevRerenderView
+}
+
+pub fn dev_rerender_message() -> Message {
+  DevRerenderView
+}
+
+pub fn init(_: Nil) -> Model {
+  Model(
+    sim: sim.initial_sim(),
+    decisions: sim.stub_decisions(),
+    viz_r10: [False, False, False, False],
+    viz_r30: [False, False, False, False],
+    selected: Pid(0),
+  )
+}
+
+pub fn update(model: Model, message: Message) -> Model {
+  case message {
+    DevRerenderView -> model
+    UserClickedStep ->
+      case model.sim.game_over {
+        True -> model
+        False ->
+          Model(..model, sim: pipeline.step(model.sim, model.decisions))
+          |> normalize_selection
+      }
+    UserSelectedPlayer(id) ->
+      case selectable_player(model, id) {
+        True -> Model(..model, selected: id)
+        False -> model
+      }
+    UserStrategyMapPicked(s) ->
+      case int.parse(s) {
+        Ok(i) ->
+          case i >= 0 && i <= 3 {
+            True -> {
+              let id = Pid(i)
+              case selectable_player(model, id) {
+                True -> Model(..model, selected: id)
+                False -> model
+              }
+            }
+            False -> model
+          }
+        Error(Nil) -> model
+      }
+    UserToggledR10(id) -> Model(..model, viz_r10: toggle_viz(model.viz_r10, id))
+    UserToggledR30(id) -> Model(..model, viz_r30: toggle_viz(model.viz_r30, id))
+    UserPickedMove(id, m) ->
+      Model(
+        ..model,
+        decisions: map_decisions(model.decisions, id, fn(a) {
+          AgentAction(..a, move: m)
+        }),
+      )
+    UserPickedAttack(id, atk) ->
+      Model(
+        ..model,
+        decisions: map_decisions(model.decisions, id, fn(a) {
+          AgentAction(..a, attack: atk)
+        }),
+      )
+  }
+}
+
+fn toggle_viz(xs: List(Bool), id: PlayerId) -> List(Bool) {
+  let idx = geometry.id_int(id)
+  list.index_map(xs, fn(on, ix) {
+    case ix == idx {
+      True -> !on
+      False -> on
+    }
+  })
+}
+
+fn map_decisions(
+  d: DecisionState,
+  id: PlayerId,
+  f: fn(AgentAction) -> AgentAction,
+) -> DecisionState {
+  DecisionState(
+    by_agent: list.map(d.by_agent, fn(pair) {
+      let #(pid, act) = pair
+      case pid == id {
+        True -> #(pid, f(act))
+        False -> pair
+      }
+    }),
+  )
+}
+
+fn selectable_player(model: Model, id: PlayerId) -> Bool {
+  case list.find(model.sim.snapshot.agents, fn(a) { a.id == id }) {
+    Error(_) -> False
+    Ok(a) -> a.hp > 0 && !escaped_p(model, id)
+  }
+}
+
+fn normalize_selection(model: Model) -> Model {
+  case selectable_player(model, model.selected) {
+    True -> model
+    False ->
+      case first_selectable_player(model) {
+        Error(_) -> model
+        Ok(id) -> Model(..model, selected: id)
+      }
+  }
+}
+
+fn first_selectable_player(model: Model) -> Result(PlayerId, Nil) {
+  let living =
+    list.filter(model.sim.snapshot.agents, fn(a) {
+      a.hp > 0 && !escaped_p(model, a.id)
+    })
+  let sorted =
+    list.sort(living, fn(a, b) { geometry.compare_player_id(a.id, b.id) })
+  case list.first(sorted) {
+    Error(_) -> Error(Nil)
+    Ok(a) -> Ok(a.id)
+  }
+}
+
+fn player_selected(model: Model, id: PlayerId) -> Bool {
+  geometry.compare_player_id(model.selected, id) == order.Eq
+}
+
+pub fn view(model: Model) -> Element(Message) {
+  fragment([
+    html.div(
+      [
+        attribute.class(
+          "min-h-screen font-mono text-[11px] text-neutral-100 bg-neutral-950 px-2 py-2 pb-8",
+        ),
+      ],
+      [
+        html.div(
+          [
+            attribute.class(
+              "text-sm font-medium tracking-tight text-neutral-50",
+            ),
+          ],
+          [
+            html.text("Escape Arena · step "),
+            html.text(int.to_string(model.sim.snapshot.step_index)),
+          ],
+        ),
+        html.div([attribute.class("text-[10px] text-neutral-500")], [
+          html.text(
+            "Map: strategy_grid (square cells). Anchors = small tinted disks. Lines = move (dim) + aim (bright). Rings = ≤30 / ≤10 disks when toggled. ",
+          ),
+        ]),
+        map_and_sidebar(model),
+        html.div([attribute.class("mt-2 flex gap-2")], [step_ctrl(model)]),
+      ],
+    ),
+  ])
+}
+
+fn step_ctrl(model: Model) -> Element(Message) {
+  let label = case model.sim.game_over {
+    True -> "Over"
+    False -> "Step"
+  }
+  html.button(
+    [
+      event.on_click(UserClickedStep),
+      attribute.class(
+        "px-2 py-0.5 text-neutral-200 hover:opacity-70 disabled:opacity-40 disabled:cursor-not-allowed",
+      ),
+      attribute.disabled(model.sim.game_over),
+    ],
+    [html.text(label)],
+  )
+}
+
+fn map_and_sidebar(model: Model) -> Element(Message) {
+  html.div(
+    [attribute.class("mt-2 flex flex-wrap items-start gap-3")],
+    [map_block(model), selected_player_sidebar(model)],
+  )
+}
+
+fn map_block(model: Model) -> Element(Message) {
+  let feat =
+    arena_map_features.arena_features(
+      model.sim.snapshot,
+      model.sim.escaped,
+      model.decisions,
+      model.viz_r10,
+      model.viz_r30,
+      model.selected,
+    )
+  let proj = sg_project.project(feat, 100, 100)
+  html.div(
+    [
+      attribute.class("relative max-w-full overflow-auto rounded-sm"),
+    ],
+    [
+      map(sg_view.map_view(proj), fn(m) {
+        case m {
+          mr_types.FeatureClicked(id) -> UserStrategyMapPicked(id)
+        }
+      }),
+    ],
+  )
+}
+
+fn selected_player_sidebar(model: Model) -> Element(Message) {
+  html.div(
+    [
+      attribute.class(
+        "flex min-w-[10.5rem] max-w-[22rem] shrink-0 flex-col gap-2 pt-0.5",
+      ),
+    ],
+    [
+      roster_picker(model),
+      case frame_for_player(model, model.selected) {
+        Error(_) ->
+          html.div([attribute.class("text-neutral-500")], [html.text("—")])
+        Ok(#(id, frame)) -> agent_strip(model, id, frame)
+      },
+    ],
+  )
+}
+
+fn frame_for_player(
+  model: Model,
+  id: PlayerId,
+) -> Result(#(PlayerId, AgentSensorFrame), Nil) {
+  list.find(current_frames(model), fn(pair) {
+    let #(pid, _) = pair
+    geometry.compare_player_id(pid, id) == order.Eq
+  })
+}
+
+fn roster_picker(model: Model) -> Element(Message) {
+  html.div([attribute.class("flex flex-wrap gap-1")], [
+    html.span([attribute.class("text-neutral-500 shrink-0")], [html.text("P")]),
+    fragment(
+      list.map(current_frames(model), fn(pair) {
+        let #(id, _frame) = pair
+        let i = geometry.id_int(id)
+        let ok = selectable_player(model, id)
+        let mark = case player_selected(model, id) {
+          True -> "ring-1 ring-white "
+          False -> ""
+        }
+        html.button(
+          [
+            event.on_click(UserSelectedPlayer(id)),
+            attribute.disabled(!ok),
+            attribute.class(
+              "flex items-center gap-1 px-1.5 py-0.5 text-neutral-200 hover:opacity-70 disabled:opacity-30 disabled:cursor-not-allowed "
+              <> mark,
+            ),
+          ],
+          [
+            html.div(
+              [
+                attribute.class(
+                  "h-2 w-2 shrink-0 rounded-[1px] " <> player_cell_class(i),
+                ),
+              ],
+              [],
+            ),
+            html.text(int.to_string(i)),
+          ],
+        )
+      }),
+    ),
+  ])
+}
+
+fn player_cell_class(pid: Int) -> String {
+  case pid {
+    0 -> "bg-amber-400"
+    1 -> "bg-sky-400"
+    2 -> "bg-fuchsia-400"
+    3 -> "bg-lime-400"
+    _ -> "bg-neutral-500"
+  }
+}
+
+fn escaped_p(model: Model, id: PlayerId) -> Bool {
+  list.contains(model.sim.escaped, id)
+}
+
+fn agent_strip(
+  model: Model,
+  id: PlayerId,
+  frame: AgentSensorFrame,
+) -> Element(Message) {
+  let assert Ok(act) = list.key_find(in: model.decisions.by_agent, find: id)
+  let i = geometry.id_int(id)
+  let r10 = list_at(model.viz_r10, i)
+  let r30 = list_at(model.viz_r30, i)
+  html.div([attribute.class("space-y-1")], [
+    html.div(
+      [
+        attribute.class(
+          "flex flex-wrap items-center gap-x-3 gap-y-0.5 text-neutral-300",
+        ),
+      ],
+      [
+        html.div(
+          [
+            attribute.class(
+              "h-2.5 w-2.5 shrink-0 rounded-sm " <> player_cell_class(i),
+            ),
+          ],
+          [],
+        ),
+        html.text("P" <> int.to_string(i)),
+        html.text("hp:" <> int.to_string(frame.hp)),
+        html.text(
+          "@"
+          <> int.to_string(frame.cell.x)
+          <> ","
+          <> int.to_string(frame.cell.y),
+        ),
+        html.text("hd:" <> dir8_str(frame.heading)),
+        html.text(case escaped_p(model, id) {
+          True -> "ESC"
+          False -> ""
+        }),
+      ],
+    ),
+    html.div([attribute.class("flex flex-wrap gap-2 items-start")], [
+      html.div([attribute.class("flex gap-1 items-center")], [
+        tiny_btn(
+          string.append("≤10", case r10 {
+            True -> "·"
+            False -> ""
+          }),
+          UserToggledR10(id),
+        ),
+        tiny_btn(
+          string.append("≤30", case r30 {
+            True -> "·"
+            False -> ""
+          }),
+          UserToggledR30(id),
+        ),
+      ]),
+      move_pad(id, act.move, frame),
+      attack_pick(id, act.attack, frame),
+    ]),
+    sensor_pre(frame),
+  ])
+}
+
+fn tiny_btn(label: String, msg: Message) -> Element(Message) {
+  html.button(
+    [
+      event.on_click(msg),
+      attribute.class("px-1 py-0.5 text-neutral-200 hover:opacity-70"),
+    ],
+    [html.text(label)],
+  )
+}
+
+fn move_pad(
+  id: PlayerId,
+  sel: MoveIntent,
+  frame: AgentSensorFrame,
+) -> Element(Message) {
+  html.div([attribute.class("inline-grid grid-cols-3 gap-0.5 text-center")], [
+    dir_btn(id, NW, sel, frame),
+    dir_btn(id, N, sel, frame),
+    dir_btn(id, NE, sel, frame),
+    dir_btn(id, W, sel, frame),
+    stay_btn(id, sel),
+    dir_btn(id, E, sel, frame),
+    dir_btn(id, SW, sel, frame),
+    dir_btn(id, S, sel, frame),
+    dir_btn(id, SE, sel, frame),
+  ])
+}
+
+fn stay_btn(id: PlayerId, sel: MoveIntent) -> Element(Message) {
+  let on = case sel {
+    Stay -> "·"
+    Step(_) -> ""
+  }
+  html.button(
+    [
+      event.on_click(UserPickedMove(id, Stay)),
+      attribute.class(
+        "px-1 py-0.5 text-neutral-200 hover:opacity-70 min-w-[1.5rem]",
+      ),
+    ],
+    [html.text(string.append("·", on))],
+  )
+}
+
+fn dir_btn(
+  id: PlayerId,
+  d: Dir8,
+  sel: MoveIntent,
+  frame: AgentSensorFrame,
+) -> Element(Message) {
+  let ok = list.contains(frame.valid_moves, d)
+  let on = case sel {
+    Step(sd) -> sd == d
+    Stay -> False
+  }
+  let mark = case on {
+    True -> "●"
+    False -> ""
+  }
+  html.button(
+    [
+      event.on_click(UserPickedMove(id, Step(d))),
+      attribute.disabled(!ok),
+      attribute.class(
+        "px-1 py-0.5 text-neutral-200 hover:opacity-70 min-w-[1.5rem] disabled:opacity-30",
+      ),
+    ],
+    [html.text(string.append(dir8_str(d), mark))],
+  )
+}
+
+fn attack_pick(
+  id: PlayerId,
+  sel: AttackIntent,
+  frame: AgentSensorFrame,
+) -> Element(Message) {
+  let decline_on = case sel {
+    NoAttack -> "●"
+    Target(_) -> ""
+  }
+  html.div(
+    [attribute.class("flex flex-wrap gap-1 items-center")],
+    list.append(
+      [
+        html.button(
+          [
+            event.on_click(UserPickedAttack(id, NoAttack)),
+            attribute.class("px-1 py-0.5 text-neutral-200 hover:opacity-70"),
+          ],
+          [html.text(string.append("—", decline_on))],
+        ),
+      ],
+      list.map(frame.valid_attack_targets, fn(t) {
+        let tid = geometry.id_int(t)
+        let mark = case sel {
+          Target(x) -> x == t
+          NoAttack -> False
+        }
+        let m = case mark {
+          True -> "●"
+          False -> ""
+        }
+        html.button(
+          [
+            event.on_click(UserPickedAttack(id, Target(t))),
+            attribute.class("px-1 py-0.5 text-neutral-200 hover:opacity-70"),
+          ],
+          [html.text(int.to_string(tid) <> m)],
+        )
+      }),
+    ),
+  )
+}
+
+fn sensor_pre(frame: AgentSensorFrame) -> Element(Message) {
+  let obj =
+    list.map(frame.objectives, fn(o) {
+      "A"
+      <> int.to_string(geometry.id_int(o.owner))
+      <> ":"
+      <> int.to_string(float.truncate(o.distance))
+    })
+    |> string.join(", ")
+  let vis =
+    list.map(frame.visible_enemies, fn(v) {
+      int.to_string(geometry.id_int(v.enemy))
+      <> "@"
+      <> dir8_str(v.sector_goal_relative)
+    })
+    |> string.join(" ")
+  let inc =
+    list.map(frame.incoming, fn(i) {
+      "<-"
+      <> int.to_string(geometry.id_int(i.from))
+      <> "@"
+      <> dir8_str(i.sector_goal_relative)
+    })
+    |> string.join(" ")
+  html.pre([attribute.class("whitespace-pre-wrap text-neutral-400 m-0")], [
+    html.text(obj <> "\n" <> vis <> "\n" <> inc),
+  ])
+}
+
+fn current_frames(model: Model) -> List(#(PlayerId, AgentSensorFrame)) {
+  let batch =
+    sensor.sensor_batch(
+      model.sim.snapshot,
+      model.sim.escaped,
+      model.sim.headings,
+      model.sim.game_over,
+    )
+  batch.frames
+}
+
+fn list_at(xs: List(Bool), i: Int) -> Bool {
+  case list.drop(xs, i) {
+    [] -> False
+    [f, ..] -> f
+  }
+}
+
+fn dir8_str(d: Dir8) -> String {
+  case d {
+    N -> "N"
+    NE -> "NE"
+    E -> "E"
+    SE -> "SE"
+    S -> "S"
+    SW -> "SW"
+    W -> "W"
+    NW -> "NW"
+  }
+}

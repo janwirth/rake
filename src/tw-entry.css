@@ -1,0 +1,7 @@
+@import "tailwindcss" source(none);
+@source not "../.hot_skeleton/tailwind.css";
+@source not "../build";
+@source not "../node_modules";
+@source ".";
+@source "../dev";
+@source "../strategy_grid/src";

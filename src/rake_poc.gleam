@@ -1,5 +1,7 @@
-import gleam/io
+import escape_arena/app
+import escape_arena/logic
+import hot_skeleton
 
 pub fn main() -> Nil {
-  io.println("Hello from rake_poc!")
+  hot_skeleton.start(app.component, logic.dev_rerender_message)
 }
