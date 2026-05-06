@@ -5,7 +5,7 @@ pub type PlayerId {
   PlayerId(Int)
 }
 
-/// Dummy owner for [`OtherAnchor`] rows that refer to the shared extraction cell.
+/// Sentinel `PlayerId` for [`OtherAnchor`] rows that mark the personal extraction tile.
 pub const extraction_objective_owner: PlayerId = PlayerId(63)
 
 pub type Cell {
@@ -40,8 +40,8 @@ pub type WorldSnapshot {
     agents: List(AgentBody),
     /// Spawn / home tiles per player (rings on the map)
     anchors: List(#(PlayerId, Cell)),
-    /// Single extraction cell; agents escape when within strike distance of it.
-    extraction: Cell,
+    /// Per-player extraction cell (≥70 Euclidean from that player's spawn).
+    extractions: List(#(PlayerId, Cell)),
   )
 }
 

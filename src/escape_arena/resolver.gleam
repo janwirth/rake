@@ -35,14 +35,14 @@ pub fn resolve(
   let #(after_move, headings_after) =
     run_move_phase(after_attack, escaped_before, actions, headings_before)
   let escaped_after =
-    apply_escapes(after_move, before.extraction, escaped_before)
+    apply_escapes(after_move, before.extractions, escaped_before)
   let step_index = before.step_index + 1
   let snapshot =
     WorldSnapshot(
       step_index:,
       agents: after_move,
       anchors: before.anchors,
-      extraction: before.extraction,
+      extractions: before.extractions,
     )
   let game_over = compute_game_over(after_move, escaped_after)
   StepResult(
@@ -125,18 +125,22 @@ fn run_move_phase(
 
 fn apply_escapes(
   agents: List(AgentBody),
-  extraction: Cell,
+  extractions: List(#(PlayerId, Cell)),
   escaped: List(PlayerId),
 ) -> List(PlayerId) {
   let new_ids =
     list.filter_map(agents, fn(a) {
-      case
-        agent_alive(a)
-        && !list_contains(escaped, a.id)
-        && touching_extraction(a, extraction)
-      {
-        True -> Ok(a.id)
-        False -> Error(Nil)
+      case list.find(extractions, fn(p) { p.0 == a.id }) {
+        Error(Nil) -> Error(Nil)
+        Ok(#(_, ext_cell)) ->
+          case
+            agent_alive(a)
+            && !list_contains(escaped, a.id)
+            && touching_extraction(a, ext_cell)
+          {
+            True -> Ok(a.id)
+            False -> Error(Nil)
+          }
       }
     })
   list.fold(new_ids, escaped, fn(e, id) {

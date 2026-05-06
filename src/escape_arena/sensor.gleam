@@ -44,7 +44,7 @@ fn build_frame(
 ) -> AgentSensorFrame {
   let assert Ok(self_body) =
     list.find(world.agents, fn(a) { a.id == for_agent })
-  let objectives = build_objectives(world, self_body.cell)
+  let objectives = build_objectives(world, for_agent, self_body.cell)
   let heading = case dict.get(headings, for_agent) {
     Ok(d) -> d
     Error(_) -> N
@@ -119,13 +119,22 @@ fn list_contains_id(ids: List(PlayerId), id: PlayerId) -> Bool {
   list.any(ids, fn(i) { i == id })
 }
 
-fn build_objectives(world: WorldSnapshot, self_cell: Cell) -> List(OtherAnchor) {
-  let d = geometry.euclidean(self_cell, world.extraction)
-  [
-    OtherAnchor(
-      owner: extraction_objective_owner,
-      anchor: world.extraction,
-      distance: d,
-    ),
-  ]
+fn build_objectives(
+  world: WorldSnapshot,
+  for_agent: PlayerId,
+  self_cell: Cell,
+) -> List(OtherAnchor) {
+  case list.find(world.extractions, fn(p) { p.0 == for_agent }) {
+    Error(Nil) -> []
+    Ok(#(_, ext_cell)) -> {
+      let d = geometry.euclidean(self_cell, ext_cell)
+      [
+        OtherAnchor(
+          owner: extraction_objective_owner,
+          anchor: ext_cell,
+          distance: d,
+        ),
+      ]
+    }
+  }
 }

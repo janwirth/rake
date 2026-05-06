@@ -1,5 +1,6 @@
 import escape_arena/arena_map_features
 import escape_arena/geometry
+import escape_arena/naive_ai
 import escape_arena/pipeline
 import escape_arena/sensor
 import escape_arena/state as sim
@@ -13,7 +14,9 @@ import gleam/float
 import gleam/int
 import gleam/list
 import gleam/order
+import gleam/erlang/process
 import lustre/attribute
+import lustre/effect.{type Effect, from, none}
 import lustre/element.{type Element, fragment, map}
 import lustre/element/html
 import lustre/event
@@ -28,12 +31,16 @@ pub type Model {
     viz_r10: List(Bool),
     viz_r30: List(Bool),
     selected: PlayerId,
+    /// 0 = off; otherwise simulation steps per second when autoplay runs.
+    autoplay_ticks_per_sec: Int,
   )
 }
 
 pub opaque type Message {
   UserClickedStep
   UserClickedReset
+  AutoplayTick
+  UserSetAutoplaySpeed(Int)
   UserSelectedPlayer(PlayerId)
   UserStrategyMapPicked(String)
   UserToggledR10(PlayerId)
@@ -47,31 +54,99 @@ pub fn dev_rerender_message() -> Message {
   DevRerenderView
 }
 
-pub fn init(_: Nil) -> Model {
-  Model(
-    sim: sim.initial_sim(),
-    decisions: sim.stub_decisions(),
-    viz_r10: [False, False, False, False],
-    viz_r30: [False, False, False, False],
-    selected: Pid(0),
+pub fn init(_: Nil) -> #(Model, Effect(Message)) {
+  let sim = sim.initial_sim()
+  #(
+    Model(
+      sim:,
+      decisions: ai_decisions(sim),
+      viz_r10: [False, False, False, False],
+      viz_r30: [False, False, False, False],
+      selected: Pid(0),
+      autoplay_ticks_per_sec: 0,
+    ),
+    none(),
   )
 }
 
-pub fn update(model: Model, message: Message) -> Model {
+fn ai_decisions(sim: sim.SimState) -> DecisionState {
+  let batch =
+    sensor.sensor_batch(
+      sim.snapshot,
+      sim.escaped,
+      sim.headings,
+      sim.game_over,
+    )
+  naive_ai.decisions_from_frames(
+    sim.snapshot,
+    sim.escaped,
+    batch.frames,
+  )
+}
+
+fn schedule_autoplay_tick(ticks_per_sec: Int) -> Effect(Message) {
+  case ticks_per_sec > 0 {
+    False -> none()
+    True -> {
+      let ms = int.max(1, 1000 / ticks_per_sec)
+      from(fn(dispatch) {
+        let _ =
+          process.spawn_unlinked(fn() {
+            process.sleep(ms)
+            dispatch(AutoplayTick)
+          })
+        Nil
+      })
+    }
+  }
+}
+
+fn advance_step(model: Model) -> Model {
+  case model.sim.game_over {
+    True -> model
+    False -> {
+      let sim = pipeline.step(model.sim, model.decisions)
+      Model(..model, sim:, decisions: ai_decisions(sim))
+      |> normalize_selection
+    }
+  }
+}
+
+pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
-    DevRerenderView -> model
+    DevRerenderView -> #(model, none())
     UserClickedReset -> init(Nil)
-    UserClickedStep ->
-      case model.sim.game_over {
-        True -> model
-        False ->
-          Model(..model, sim: pipeline.step(model.sim, model.decisions))
-          |> normalize_selection
+    AutoplayTick ->
+      case model.autoplay_ticks_per_sec {
+        0 -> #(model, none())
+        _ ->
+          case model.sim.game_over {
+            True -> #(
+              Model(..model, autoplay_ticks_per_sec: 0),
+              none(),
+            )
+            False -> {
+              let m = advance_step(model)
+              #(m, schedule_autoplay_tick(m.autoplay_ticks_per_sec))
+            }
+          }
       }
+    UserSetAutoplaySpeed(rate) -> {
+      let m = Model(..model, autoplay_ticks_per_sec: rate)
+      case rate {
+        0 -> #(m, none())
+        _ ->
+          case m.sim.game_over {
+            True -> #(m, none())
+            False -> #(m, schedule_autoplay_tick(rate))
+          }
+      }
+    }
+    UserClickedStep -> #(advance_step(model), none())
     UserSelectedPlayer(id) ->
       case selectable_player(model, id) {
-        True -> Model(..model, selected: id)
-        False -> model
+        True -> #(Model(..model, selected: id), none())
+        False -> #(model, none())
       }
     UserStrategyMapPicked(s) ->
       case int.parse(s) {
@@ -80,34 +155,44 @@ pub fn update(model: Model, message: Message) -> Model {
             True -> {
               let id = Pid(i)
               case selectable_player(model, id) {
-                True -> Model(..model, selected: id)
-                False -> model
+                True -> #(Model(..model, selected: id), none())
+                False -> #(model, none())
               }
             }
-            False -> model
+            False -> #(model, none())
           }
-        Error(Nil) -> model
+        Error(Nil) -> #(model, none())
       }
-    UserToggledR10(id) -> Model(..model, viz_r10: toggle_viz(model.viz_r10, id))
-    UserToggledR30(id) -> Model(..model, viz_r30: toggle_viz(model.viz_r30, id))
-    UserPickedMove(id, m) ->
+    UserToggledR10(id) -> #(
+      Model(..model, viz_r10: toggle_viz(model.viz_r10, id)),
+      none(),
+    )
+    UserToggledR30(id) -> #(
+      Model(..model, viz_r30: toggle_viz(model.viz_r30, id)),
+      none(),
+    )
+    UserPickedMove(id, m) -> #(
       Model(
         ..model,
         decisions: map_decisions(model.decisions, id, fn(a) {
           AgentAction(..a, move: m)
         }),
-      )
-    UserPickedAttack(id, atk) ->
+      ),
+      none(),
+    )
+    UserPickedAttack(id, atk) -> #(
       Model(
         ..model,
         decisions: map_decisions(model.decisions, id, fn(a) {
           AgentAction(..a, attack: atk)
         }),
-      )
+      ),
+      none(),
+    )
   }
 }
 
-fn toggle_viz(xs: List(Bool), id: PlayerId) -> List(Bool) {
+(xs: List(Bool), id: PlayerId) -> List(Bool) {
   let idx = geometry.id_int(id)
   list.index_map(xs, fn(on, ix) {
     case ix == idx {
@@ -197,8 +282,8 @@ pub fn view(model: Model) -> Element(Message) {
       ],
     ),
     html.div(
-      [attribute.class("fixed bottom-3 right-3 z-50")],
-      [step_ctrl(model)],
+      [attribute.class("fixed bottom-3 right-3 z-50 flex flex-col items-end gap-2")],
+      [step_ctrl(model), autoplay_ctrl(model)],
     ),
   ])
 }
@@ -226,6 +311,35 @@ fn step_ctrl(model: Model) -> Element(Message) {
       [html.text("Reset")],
     ),
   ])
+}
+
+fn autoplay_ctrl(model: Model) -> Element(Message) {
+  html.div([attribute.class("flex flex-col items-end gap-0.5")], [
+    html.span([attribute.class("text-[10px] text-neutral-500")], [
+      html.text("autoplay / s"),
+    ]),
+    html.div([attribute.class("flex flex-wrap items-center justify-end gap-1")], [
+      autoplay_speed_btn(model, 0, "off"),
+      autoplay_speed_btn(model, 1, "1"),
+      autoplay_speed_btn(model, 3, "3"),
+      autoplay_speed_btn(model, 10, "10"),
+    ]),
+  ])
+}
+
+fn autoplay_speed_btn(model: Model, tps: Int, label: String) -> Element(Message) {
+  html.button(
+    [
+      event.on_click(UserSetAutoplaySpeed(tps)),
+      attribute.class(
+        option_btn_class(
+          model.autoplay_ticks_per_sec == tps,
+          "rounded-sm border border-neutral-600 px-1.5 py-0.5 text-[10px] tabular-nums ",
+        ),
+      ),
+    ],
+    [html.text(label)],
+  )
 }
 
 fn map_and_sidebar(model: Model) -> Element(Message) {

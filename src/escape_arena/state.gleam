@@ -38,10 +38,19 @@ pub fn initial_snapshot() -> WorldSnapshot {
       let #(id, cell) = pair
       AgentBody(id:, cell:, hp: agent_max_hp)
     })
-  let spawns = list.map(anchors, fn(pair) { pair.1 })
-  let extraction =
-    extraction.choose_extraction_cell(arena_width, arena_height, spawns)
-  WorldSnapshot(step_index: 0, agents:, anchors:, extraction:)
+  let extractions =
+    list.map(anchors, fn(pair) {
+      let #(id, spawn_cell) = pair
+      #(
+        id,
+        extraction.choose_extraction_for_player(
+          arena_width,
+          arena_height,
+          spawn_cell,
+        ),
+      )
+    })
+  WorldSnapshot(step_index: 0, agents:, anchors:, extractions:)
 }
 
 pub fn stub_decisions() -> DecisionState {

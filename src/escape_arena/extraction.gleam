@@ -6,15 +6,14 @@ import gleam/int
 import gleam/list
 import gleam/order
 
+/// Minimum Euclidean distance from a player's **spawn** to their extraction cell.
 const min_spawn_separation: Float = 70.0
 
-fn far_from_all_spawns(cell: Cell, spawns: List(Cell)) -> Bool {
-  list.all(spawns, fn(s) {
-    case float.compare(geometry.euclidean(cell, s), min_spawn_separation) {
-      order.Lt -> False
-      _ -> True
-    }
-  })
+fn far_from_spawn(cell: Cell, spawn: Cell) -> Bool {
+  case float.compare(geometry.euclidean(cell, spawn), min_spawn_separation) {
+    order.Lt -> False
+    _ -> True
+  }
 }
 
 fn random_positive_int() -> Int {
@@ -37,15 +36,15 @@ fn nth_cell(cells: List(Cell), ix: Int) -> Result(Cell, Nil) {
   }
 }
 
-fn collect_candidates(
+fn collect_candidates_for_player(
   width: Int,
   height: Int,
-  spawns: List(Cell),
+  spawn: Cell,
 ) -> List(Cell) {
   int.range(from: 0, to: width, with: [], run: fn(acc, x) {
     int.range(from: 0, to: height, with: acc, run: fn(acc2, y) {
       let cell = Cell(x:, y:)
-      case far_from_all_spawns(cell, spawns) {
+      case far_from_spawn(cell, spawn) {
         True -> [cell, ..acc2]
         False -> acc2
       }
@@ -54,14 +53,13 @@ fn collect_candidates(
   |> list.reverse
 }
 
-/// Picks a cryptographically random cell that is at least `min_spawn_separation`
-/// Euclidean units from every spawn in `spawns`.
-pub fn choose_extraction_cell(
+/// Random cell at least `min_spawn_separation` Euclidean units from `spawn`.
+pub fn choose_extraction_for_player(
   width: Int,
   height: Int,
-  spawns: List(Cell),
+  spawn: Cell,
 ) -> Cell {
-  let candidates = collect_candidates(width, height, spawns)
+  let candidates = collect_candidates_for_player(width, height, spawn)
   case list.length(candidates) {
     0 -> Cell(x: width / 2, y: height / 2)
     len -> {
