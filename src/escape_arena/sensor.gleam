@@ -46,7 +46,6 @@ fn build_frame(
   let assert Ok(self_body) =
     list.find(world.agents, fn(a) { a.id == for_agent })
   let objectives = build_objectives(world, for_agent, self_body.cell)
-  let forward = goal_forward_sector(objectives, self_body.cell)
   let heading = case dict.get(headings, for_agent) {
     Ok(d) -> d
     Error(_) -> N
@@ -70,10 +69,7 @@ fn build_frame(
         enemy: enemy.id,
         cell: enemy.cell,
         distance: dist,
-        sector_goal_relative: geometry.sector_goal_relative(
-          forward,
-          world_toward,
-        ),
+        map_bearing: world_toward,
         in_attack_range: geometry.floored_distance_le(dist, 10),
       )
     })
@@ -92,10 +88,7 @@ fn build_frame(
         from: att.id,
         cell: att.cell,
         distance: dist,
-        sector_goal_relative: geometry.sector_goal_relative(
-          forward,
-          world_toward,
-        ),
+        map_bearing: world_toward,
       )
     })
   let valid_attacks =
@@ -149,11 +142,4 @@ fn build_objectives(
       order.Eq -> geometry.compare_player_id(a.owner, b.owner)
     }
   })
-}
-
-fn goal_forward_sector(objectives: List(OtherAnchor), self_cell: Cell) -> Dir8 {
-  case objectives {
-    [] -> N
-    [o, ..] -> geometry.dir8_between(self_cell, o.anchor)
-  }
 }

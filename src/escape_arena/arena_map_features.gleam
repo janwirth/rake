@@ -1,10 +1,12 @@
 import escape_arena/geometry
 import escape_arena/types.{
-  type AgentBody, type Cell, type DecisionState, type PlayerId,
+  type AgentBody, type Cell, type DecisionState, type Dir8, type PlayerId,
   type WorldSnapshot, NoAttack, Stay, Step, Target,
 }
 import gleam/int
 import gleam/list
+import gleam/order
+import map_preview/examples
 import map_renderer/types as sm
 
 pub fn arena_features(
@@ -14,17 +16,25 @@ pub fn arena_features(
   viz_r10: List(Bool),
   viz_r30: List(Bool),
   selected: PlayerId,
+  map_width: Int,
+  map_height: Int,
 ) -> sm.Features {
   let rings =
     list.flatten([
       anchor_rings(snapshot.anchors),
       corpse_rings(snapshot.agents, escaped),
       sensor_rings(snapshot.agents, escaped, viz_r10, viz_r30),
-      selection_ring(snapshot.agents, escaped, selected),
     ])
-  let guides = intent_guides(snapshot.agents, escaped, decisions)
-  let selectables = player_selectables(snapshot.agents, escaped)
-  sm.Features(lines: [], guides:, rings:, selectables:)
+  let guides = intent_guides(
+    snapshot.agents,
+    escaped,
+    decisions,
+    map_width,
+    map_height,
+  )
+  let selectables = player_selectables(snapshot.agents, escaped, selected)
+  let lines = examples.subtle_map_cross(map_width, map_height)
+  sm.Features(lines:, guides:, rings:, selectables:)
 }
 
 fn to_grid_cell(c: Cell) -> sm.Cell {
@@ -35,12 +45,13 @@ fn anchor_rings(anchors: List(#(PlayerId, Cell))) -> List(sm.Ring) {
   list.map(anchors, fn(pair) {
     let #(owner, c) = pair
     let oid = geometry.id_int(owner)
+    let fill = examples.demo_player_color(oid)
     sm.Ring(
       center: to_grid_cell(c),
-      radius_outer: 0.55,
+      radius_outer: 0.38,
       radius_inner: 0.0,
-      color: player_fill_hex(oid),
-      opacity: 0.22,
+      color: fill,
+      opacity: 0.2,
     )
   })
 }
@@ -56,15 +67,18 @@ fn corpse_rings(
         Ok(
           sm.Ring(
             center: to_grid_cell(a.cell),
-            radius_outer: 0.5,
-            radius_inner: 0.0,
-            color: "#525252",
-            opacity: 0.85,
+            radius_outer: 0.42,
+            radius_inner: 0.18,
+            color: examples.demo_player_color(geometry.id_int(a.id)),
+            opacity: 0.45,
           ),
         )
     }
   })
 }
+
+/// Half-width of the annulus in grid units (sensor / attack range outlines).
+const range_band_half_width: Float = 0.42
 
 fn sensor_rings(
   agents: List(AgentBody),
@@ -78,64 +92,48 @@ fn sensor_rings(
       True -> {
         let i = geometry.id_int(a.id)
         let c = to_grid_cell(a.cell)
-        let hex = player_fill_hex(i)
-        let r30 = case list_at(viz_r30, i) {
-          False -> []
-          True -> [
-            sm.Ring(
-              c,
-              30.0,
-              0.0,
-              hex,
-              0.1,
-            ),
-          ]
+        let hex = examples.demo_player_color(i)
+        let r30_op = case list_at(viz_r30, i) {
+          True -> 0.22
+          False -> 0.11
         }
-        let r10 = case list_at(viz_r10, i) {
-          False -> []
-          True -> [
-            sm.Ring(
-              c,
-              10.0,
-              0.0,
-              hex,
-              0.16,
-            ),
-          ]
+        let r10_op = case list_at(viz_r10, i) {
+          True -> 0.38
+          False -> 0.18
         }
-        list.append(r30, r10)
+        [
+          range_outline_ring(c, 30.0, hex, r30_op),
+          range_outline_ring(c, 10.0, hex, r10_op),
+        ]
       }
     }
   })
 }
 
-fn selection_ring(
-  agents: List(AgentBody),
-  escaped: List(PlayerId),
-  selected: PlayerId,
-) -> List(sm.Ring) {
-  case list.find(agents, fn(a) { a.id == selected }) {
-    Error(_) -> []
-    Ok(a) ->
-      case a.hp > 0 && !list.contains(escaped, a.id) {
-        False -> []
-        True -> [
-          sm.Ring(
-            to_grid_cell(a.cell),
-            1.25,
-            0.92,
-            "#fafafa",
-            0.32,
-          ),
-        ]
-      }
+/// Euclidean band around `radius` (game uses floor(dist) ≤ radius for sensors / attack).
+fn range_outline_ring(
+  center: sm.Cell,
+  radius: Float,
+  color: String,
+  opacity: Float,
+) -> sm.Ring {
+  let ro = radius +. range_band_half_width
+  let ri = radius -. range_band_half_width
+  let inner = case ri >. 0.12 {
+    True -> ri
+    False -> 0.12
   }
+  sm.Ring(center, ro, inner, color, opacity)
 }
+
+const move_guide_length: Int = 5
 
 fn intent_guides(
   agents: List(AgentBody),
   escaped: List(PlayerId),
   decisions: DecisionState,
+  map_width: Int,
+  map_height: Int,
 ) -> List(sm.Line) {
   list.flat_map(decisions.by_agent, fn(pair) {
     let #(pid, act) = pair
@@ -146,14 +144,20 @@ fn intent_guides(
           False -> []
           True -> {
             let i = geometry.id_int(pid)
-            let hex = player_fill_hex(i)
+            let hex = examples.demo_player_color(i)
             let from = body.cell
             let move_ln = case act.move {
               Stay -> []
               Step(d) -> [
                 sm.Line(
                   to_grid_cell(from),
-                  to_grid_cell(geometry.step_cell(from, d)),
+                  to_grid_cell(move_line_end(
+                    from,
+                    d,
+                    move_guide_length,
+                    map_width,
+                    map_height,
+                  )),
                   hex,
                   0.55,
                 ),
@@ -181,37 +185,83 @@ fn intent_guides(
   })
 }
 
+fn move_line_end(
+  from: Cell,
+  dir: Dir8,
+  max_steps: Int,
+  map_width: Int,
+  map_height: Int,
+) -> Cell {
+  move_line_end_acc(dir, max_steps, from, 0, map_width, map_height)
+}
+
+fn move_line_end_acc(
+  dir: Dir8,
+  remaining: Int,
+  cur: Cell,
+  taken: Int,
+  map_width: Int,
+  map_height: Int,
+) -> Cell {
+  case taken >= remaining {
+    True -> cur
+    False -> {
+      let next = geometry.step_cell(cur, dir)
+      case cell_in_map(next, map_width, map_height) {
+        True -> move_line_end_acc(dir, remaining, next, taken + 1, map_width, map_height)
+        False -> cur
+      }
+    }
+  }
+}
+
+fn cell_in_map(c: Cell, w: Int, h: Int) -> Bool {
+  c.x >= 0 && c.y >= 0 && c.x < w && c.y < h
+}
+
 fn player_selectables(
   agents: List(AgentBody),
   escaped: List(PlayerId),
+  selected: PlayerId,
 ) -> List(sm.Selectable) {
   list.filter_map(agents, fn(a) {
-    case a.hp > 0 && !list.contains(escaped, a.id) {
-      False -> Error(Nil)
-      True -> {
+    case list.contains(escaped, a.id) {
+      True -> Error(Nil)
+      False -> {
         let i = geometry.id_int(a.id)
+        let is_pick =
+          a.hp > 0 && geometry.compare_player_id(a.id, selected) == order.Eq
+        let #(opacity, style, color, label) = case is_pick {
+          True -> #(1.0, sm.Square, "#ffffff", int.to_string(i))
+          False ->
+            case a.hp > 0 {
+              True -> #(
+                0.95,
+                sm.Circle,
+                examples.demo_player_color(i),
+                "",
+              )
+              False -> #(
+                0.48,
+                sm.Square,
+                examples.demo_player_color(i),
+                "",
+              )
+            }
+        }
         Ok(
           sm.Selectable(
             id: int.to_string(i),
             position: to_grid_cell(a.cell),
-            color: player_fill_hex(i),
-            opacity: 0.95,
-            style: sm.Square,
+            color:,
+            opacity:,
+            style:,
+            label:,
           ),
         )
       }
     }
   })
-}
-
-fn player_fill_hex(pid: Int) -> String {
-  case pid {
-    0 -> "#fbbf24"
-    1 -> "#38bdf8"
-    2 -> "#e879f9"
-    3 -> "#a3e635"
-    _ -> "#a3a3a3"
-  }
 }
 
 fn list_at(xs: List(Bool), i: Int) -> Bool {

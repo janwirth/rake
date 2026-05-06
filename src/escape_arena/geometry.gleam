@@ -107,48 +107,59 @@ pub fn sector_goal_relative(forward: Dir8, world_toward: Dir8) -> Dir8 {
   index_dir8(r)
 }
 
-pub fn dir8_from_delta(dx: Int, dy: Int) -> Dir8 {
-  case dx, dy {
-    0, 0 -> N
-    0, y if y < 0 -> N
-    0, _ -> S
-    x, 0 if x > 0 -> E
-    x, 0 if x < 0 -> W
-    _, _ -> {
-      let ax = int.absolute_value(dx)
-      let ay = int.absolute_value(dy)
-      case dx > 0, dy < 0 {
-        True, True ->
-          case int.compare(ax, ay) {
-            order.Gt -> E
-            order.Lt -> N
-            order.Eq -> NE
-          }
-        False, True ->
-          case int.compare(ax, ay) {
-            order.Gt -> W
-            order.Lt -> N
-            order.Eq -> NW
-          }
-        True, False ->
-          case int.compare(ax, ay) {
-            order.Gt -> E
-            order.Lt -> S
-            order.Eq -> SE
-          }
-        False, False ->
-          case int.compare(ax, ay) {
-            order.Gt -> W
-            order.Lt -> S
-            order.Eq -> SW
-          }
-      }
-    }
+/// 1/sqrt(2); unit vectors for diagonal Dir8.
+const inv_sqrt2: Float = 0.7071067811865476
+
+fn dir8_unit_xy(d: Dir8) -> #(Float, Float) {
+  case d {
+    N -> #(0.0, -1.0)
+    NE -> #(inv_sqrt2, 0.0 -. inv_sqrt2)
+    E -> #(1.0, 0.0)
+    SE -> #(inv_sqrt2, inv_sqrt2)
+    S -> #(0.0, 1.0)
+    SW -> #(0.0 -. inv_sqrt2, inv_sqrt2)
+    W -> #(-1.0, 0.0)
+    NW -> #(0.0 -. inv_sqrt2, 0.0 -. inv_sqrt2)
   }
 }
 
+fn dot_xy(ax: Float, ay: Float, bx: Float, by: Float) -> Float {
+  ax *. bx +. ay *. by
+}
+
+/// Pick the octant whose axis has the largest dot with `(dx, dy)` (true bearing),
+/// with stable tie-break: lower `dir8_index` wins.
+fn best_dir8_for_vector(dx: Float, dy: Float) -> Dir8 {
+  let dirs = [N, NE, E, SE, S, SW, W, NW]
+  let assert Ok(fst) = list.first(dirs)
+  list.fold(list.drop(dirs, 1), fst, fn(best, d) {
+    let #(bx, by) = dir8_unit_xy(best)
+    let #(ux, uy) = dir8_unit_xy(d)
+    let db = dot_xy(dx, dy, bx, by)
+    let dd = dot_xy(dx, dy, ux, uy)
+    case float.compare(dd, db) {
+      order.Gt -> d
+      order.Lt -> best
+      order.Eq ->
+        case int.compare(dir8_index(d), dir8_index(best)) {
+          order.Lt -> d
+          _ -> best
+        }
+    }
+  })
+}
+
+pub fn dir8_from_delta(dx: Int, dy: Int) -> Dir8 {
+  dir8_between(Cell(0, 0), Cell(dx, dy))
+}
+
 pub fn dir8_between(from: Cell, to: Cell) -> Dir8 {
-  dir8_from_delta(to.x - from.x, to.y - from.y)
+  let dx = int.to_float(to.x - from.x)
+  let dy = int.to_float(to.y - from.y)
+  case dx == 0.0 && dy == 0.0 {
+    True -> N
+    False -> best_dir8_for_vector(dx, dy)
+  }
 }
 
 fn dx_for(d: Dir8) -> Int {

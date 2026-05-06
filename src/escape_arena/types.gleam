@@ -51,18 +51,19 @@ pub type SensorContact {
     enemy: PlayerId,
     cell: Cell,
     distance: Float,
-    sector_goal_relative: Dir8,
+    /// Map-fixed direction self.cell → enemy (N = −y on grid).
+    map_bearing: Dir8,
     in_attack_range: Bool,
   )
 }
 
-/// Opponent that can strike this agent (distance ≤ 10), bearing in goal-relative frame
+/// Opponent that can strike this agent (distance ≤ 10); map-fixed bearing
 pub type IncomingThreat {
   IncomingThreat(
     from: PlayerId,
     cell: Cell,
     distance: Float,
-    sector_goal_relative: Dir8,
+    map_bearing: Dir8,
   )
 }
 
