@@ -5,6 +5,9 @@ pub type PlayerId {
   PlayerId(Int)
 }
 
+/// Dummy owner for [`OtherAnchor`] rows that refer to the shared extraction cell.
+pub const extraction_objective_owner: PlayerId = PlayerId(63)
+
 pub type Cell {
   Cell(x: Int, y: Int)
 }
@@ -35,8 +38,10 @@ pub type WorldSnapshot {
   WorldSnapshot(
     step_index: Int,
     agents: List(AgentBody),
-    /// Spawn anchor per player (lookup in code)
+    /// Spawn / home tiles per player (rings on the map)
     anchors: List(#(PlayerId, Cell)),
+    /// Single extraction cell; agents escape when within strike distance of it.
+    extraction: Cell,
   )
 }
 

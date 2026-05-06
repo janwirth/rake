@@ -4,12 +4,11 @@ import escape_arena/types.{
   type SensorBatchOutput, type SensorInput, type SensorOutput,
   type WorldSnapshot, AgentSensorFrame, IncomingThreat, N, OtherAnchor,
   PlayerId as Pid, SensorBatchOutput, SensorContact, SensorOutput, SystemStatus,
+  extraction_objective_owner,
   agent_alive,
 }
 import gleam/dict.{type Dict}
-import gleam/float
 import gleam/list
-import gleam/order
 
 pub fn run_sensor(
   input: SensorInput,
@@ -45,7 +44,7 @@ fn build_frame(
 ) -> AgentSensorFrame {
   let assert Ok(self_body) =
     list.find(world.agents, fn(a) { a.id == for_agent })
-  let objectives = build_objectives(world, for_agent, self_body.cell)
+  let objectives = build_objectives(world, self_body.cell)
   let heading = case dict.get(headings, for_agent) {
     Ok(d) -> d
     Error(_) -> N
@@ -120,26 +119,13 @@ fn list_contains_id(ids: List(PlayerId), id: PlayerId) -> Bool {
   list.any(ids, fn(i) { i == id })
 }
 
-fn build_objectives(
-  world: WorldSnapshot,
-  self_id: PlayerId,
-  self_cell: Cell,
-) -> List(OtherAnchor) {
-  list.filter_map(world.anchors, fn(pair) {
-    let #(owner, anchor_cell) = pair
-    case owner == self_id {
-      True -> Error(Nil)
-      False -> {
-        let d = geometry.euclidean(self_cell, anchor_cell)
-        Ok(OtherAnchor(owner:, anchor: anchor_cell, distance: d))
-      }
-    }
-  })
-  |> list.sort(fn(a, b) {
-    case float.compare(a.distance, b.distance) {
-      order.Lt -> order.Lt
-      order.Gt -> order.Gt
-      order.Eq -> geometry.compare_player_id(a.owner, b.owner)
-    }
-  })
+fn build_objectives(world: WorldSnapshot, self_cell: Cell) -> List(OtherAnchor) {
+  let d = geometry.euclidean(self_cell, world.extraction)
+  [
+    OtherAnchor(
+      owner: extraction_objective_owner,
+      anchor: world.extraction,
+      distance: d,
+    ),
+  ]
 }

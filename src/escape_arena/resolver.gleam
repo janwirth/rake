@@ -34,10 +34,16 @@ pub fn resolve(
     })
   let #(after_move, headings_after) =
     run_move_phase(after_attack, escaped_before, actions, headings_before)
-  let escaped_after = apply_escapes(after_move, before.anchors, escaped_before)
+  let escaped_after =
+    apply_escapes(after_move, before.extraction, escaped_before)
   let step_index = before.step_index + 1
   let snapshot =
-    WorldSnapshot(step_index:, agents: after_move, anchors: before.anchors)
+    WorldSnapshot(
+      step_index:,
+      agents: after_move,
+      anchors: before.anchors,
+      extraction: before.extraction,
+    )
   let game_over = compute_game_over(after_move, escaped_after)
   StepResult(
     snapshot:,
@@ -119,7 +125,7 @@ fn run_move_phase(
 
 fn apply_escapes(
   agents: List(AgentBody),
-  anchors: List(#(PlayerId, Cell)),
+  extraction: Cell,
   escaped: List(PlayerId),
 ) -> List(PlayerId) {
   let new_ids =
@@ -127,7 +133,7 @@ fn apply_escapes(
       case
         agent_alive(a)
         && !list_contains(escaped, a.id)
-        && touching_foreign_anchor(a, anchors)
+        && touching_extraction(a, extraction)
       {
         True -> Ok(a.id)
         False -> Error(Nil)
@@ -141,15 +147,11 @@ fn apply_escapes(
   })
 }
 
-fn touching_foreign_anchor(
-  body: AgentBody,
-  anchors: List(#(PlayerId, Cell)),
-) -> Bool {
-  list.any(anchors, fn(pair) {
-    let #(owner, cell) = pair
-    owner != body.id
-    && geometry.floored_distance_le(geometry.euclidean(body.cell, cell), 3)
-  })
+fn touching_extraction(body: AgentBody, extraction: Cell) -> Bool {
+  geometry.floored_distance_le(
+    geometry.euclidean(body.cell, extraction),
+    3,
+  )
 }
 
 fn compute_game_over(agents: List(AgentBody), escaped: List(PlayerId)) -> Bool {

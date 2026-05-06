@@ -1,3 +1,5 @@
+import escape_arena/arena_config as ac
+import escape_arena/extraction
 import escape_arena/types.{
   type DecisionState, type Dir8, type PlayerId, type WorldSnapshot, AgentAction,
   AgentBody, Cell, DecisionState, N, NoAttack, PlayerId as Pid, Stay,
@@ -5,6 +7,13 @@ import escape_arena/types.{
 }
 import gleam/dict.{type Dict}
 import gleam/list
+
+/// Re-exported for UI / sim; see `arena_config`.
+pub const arena_width: Int = ac.width
+pub const arena_height: Int = ac.height
+
+/// Starting (and UI scale) max HP for agents in v0.
+pub const agent_max_hp: Int = 10
 
 pub type SimState {
   SimState(
@@ -16,18 +25,23 @@ pub type SimState {
 }
 
 pub fn initial_snapshot() -> WorldSnapshot {
+  let max_x = arena_width - 6
+  let max_y = arena_height - 6
   let anchors = [
     #(Pid(0), Cell(5, 5)),
-    #(Pid(1), Cell(94, 5)),
-    #(Pid(2), Cell(5, 94)),
-    #(Pid(3), Cell(94, 94)),
+    #(Pid(1), Cell(max_x, 5)),
+    #(Pid(2), Cell(5, max_y)),
+    #(Pid(3), Cell(max_x, max_y)),
   ]
   let agents =
     list.map(anchors, fn(pair) {
       let #(id, cell) = pair
-      AgentBody(id:, cell:, hp: 10)
+      AgentBody(id:, cell:, hp: agent_max_hp)
     })
-  WorldSnapshot(step_index: 0, agents:, anchors:)
+  let spawns = list.map(anchors, fn(pair) { pair.1 })
+  let extraction =
+    extraction.choose_extraction_cell(arena_width, arena_height, spawns)
+  WorldSnapshot(step_index: 0, agents:, anchors:, extraction:)
 }
 
 pub fn stub_decisions() -> DecisionState {

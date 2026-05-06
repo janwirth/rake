@@ -1,3 +1,4 @@
+import escape_arena/arena_config as arena
 import escape_arena/types.{
   type Cell, type Dir8, type PlayerId, Cell, E, N, NE, NW, PlayerId as Pid, S,
   SE, SW, W,
@@ -34,9 +35,9 @@ pub fn floored_distance_le(d: Float, max: Int) -> Bool {
 /// region).
 pub fn range_boundary_cells(origin: Cell, radius: Int) -> List(Cell) {
   let lo_x = int.max(0, origin.x - radius)
-  let hi_x = int.min(99, origin.x + radius)
+  let hi_x = int.min(arena.width - 1, origin.x + radius)
   let lo_y = int.max(0, origin.y - radius)
-  let hi_y = int.min(99, origin.y + radius)
+  let hi_y = int.min(arena.height - 1, origin.y + radius)
   int.range(from: lo_x, to: hi_x + 1, with: [], run: fn(acc, x) {
     int.range(from: lo_y, to: hi_y + 1, with: acc, run: fn(acc2, y) {
       let c = Cell(x, y)
@@ -183,7 +184,7 @@ pub fn step_cell(cell: Cell, dir: Dir8) -> Cell {
 }
 
 pub fn in_bounds_cell(c: Cell) -> Bool {
-  c.x >= 0 && c.x <= 99 && c.y >= 0 && c.y <= 99
+  c.x >= 0 && c.x < arena.width && c.y >= 0 && c.y < arena.height
 }
 
 pub fn valid_moves_from(cell: Cell) -> List(Dir8) {

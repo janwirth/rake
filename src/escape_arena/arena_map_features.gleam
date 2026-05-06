@@ -22,6 +22,7 @@ pub fn arena_features(
   let rings =
     list.flatten([
       anchor_rings(snapshot.anchors),
+      [extraction_ring(snapshot.extraction)],
       corpse_rings(snapshot.agents, escaped),
       sensor_rings(snapshot.agents, escaped, viz_r10, viz_r30),
     ])
@@ -33,12 +34,21 @@ pub fn arena_features(
     map_height,
   )
   let selectables = player_selectables(snapshot.agents, escaped, selected)
-  let lines = examples.subtle_map_cross(map_width, map_height)
-  sm.Features(lines:, guides:, rings:, selectables:)
+  sm.Features(lines: [], guides:, rings:, selectables:)
 }
 
 fn to_grid_cell(c: Cell) -> sm.Cell {
   sm.Cell(c.x, c.y)
+}
+
+fn extraction_ring(center_cell: Cell) -> sm.Ring {
+  sm.Ring(
+    center: to_grid_cell(center_cell),
+    radius_outer: 0.45,
+    radius_inner: 0.18,
+    color: "#ffffff",
+    opacity: 0.38,
+  )
 }
 
 fn anchor_rings(anchors: List(#(PlayerId, Cell))) -> List(sm.Ring) {

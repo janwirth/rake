@@ -34,6 +34,7 @@ packages = [
 ]
 
 [requirements]
+gleam_crypto = { version = ">= 1.6.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 0.44.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
 hot_skeleton = { path = "../hot_skeleton" }

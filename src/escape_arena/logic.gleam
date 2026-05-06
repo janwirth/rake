@@ -7,13 +7,12 @@ import escape_arena/types.{
   type AgentAction, type AgentSensorFrame, type AttackIntent,
   type DecisionState, type Dir8, type MoveIntent, type PlayerId, AgentAction,
   DecisionState, E, N, NE, NW, NoAttack, PlayerId as Pid, S, SE, SW, Stay,
-  Step, Target, W,
+  Step, Target, W, extraction_objective_owner,
 }
 import gleam/float
 import gleam/int
 import gleam/list
 import gleam/order
-import gleam/string
 import lustre/attribute
 import lustre/element.{type Element, fragment, map}
 import lustre/element/html
@@ -34,6 +33,7 @@ pub type Model {
 
 pub opaque type Message {
   UserClickedStep
+  UserClickedReset
   UserSelectedPlayer(PlayerId)
   UserStrategyMapPicked(String)
   UserToggledR10(PlayerId)
@@ -60,6 +60,7 @@ pub fn init(_: Nil) -> Model {
 pub fn update(model: Model, message: Message) -> Model {
   case message {
     DevRerenderView -> model
+    UserClickedReset -> init(Nil)
     UserClickedStep ->
       case model.sim.game_over {
         True -> model
@@ -207,16 +208,24 @@ fn step_ctrl(model: Model) -> Element(Message) {
     True -> "Over"
     False -> "Step"
   }
-  html.button(
-    [
-      event.on_click(UserClickedStep),
-      attribute.class(
-        "rounded-sm border border-neutral-600 bg-neutral-900 px-2 py-1 text-neutral-100 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40",
-      ),
-      attribute.disabled(model.sim.game_over),
-    ],
-    [html.text(label)],
-  )
+  let btn_class =
+    "rounded-sm border border-neutral-600 bg-neutral-900 px-2 py-1 text-neutral-100 hover:opacity-80"
+  html.div([attribute.class("flex items-center gap-2")], [
+    html.button(
+      [
+        event.on_click(UserClickedStep),
+        attribute.class(
+          btn_class <> " disabled:cursor-not-allowed disabled:opacity-40",
+        ),
+        attribute.disabled(model.sim.game_over),
+      ],
+      [html.text(label)],
+    ),
+    html.button(
+      [event.on_click(UserClickedReset), attribute.class(btn_class)],
+      [html.text("Reset")],
+    ),
+  ])
 }
 
 fn map_and_sidebar(model: Model) -> Element(Message) {
@@ -235,10 +244,10 @@ fn map_block(model: Model) -> Element(Message) {
       model.viz_r10,
       model.viz_r30,
       model.selected,
-      100,
-      100,
+      sim.arena_width,
+      sim.arena_height,
     )
-  let proj = sg_project.project(feat, 100, 100)
+  let proj = sg_project.project(feat, sim.arena_width, sim.arena_height)
   html.div(
     [
       attribute.class("relative max-w-full overflow-auto rounded-sm"),
@@ -257,7 +266,7 @@ fn selected_player_sidebar(model: Model) -> Element(Message) {
   html.div(
     [
       attribute.class(
-        "flex min-w-[10.5rem] max-w-[22rem] shrink-0 flex-col gap-2 pt-0.5",
+        "flex min-w-[10.5rem] max-w-[52rem] shrink-0 flex-col gap-2 pt-0.5",
       ),
     ],
     [
@@ -279,6 +288,14 @@ fn selected_player_sidebar(model: Model) -> Element(Message) {
   )
 }
 
+fn option_btn_class(selected: Bool, extra: String) -> String {
+  let state = case selected {
+    True -> "bg-white text-black hover:opacity-90 "
+    False -> "text-neutral-200 hover:opacity-70 "
+  }
+  extra <> state
+}
+
 fn roster_picker(model: Model) -> Element(Message) {
   html.div([attribute.class("flex flex-wrap gap-1")], [
     html.span([attribute.class("text-neutral-500 shrink-0")], [html.text("P")]),
@@ -287,17 +304,15 @@ fn roster_picker(model: Model) -> Element(Message) {
         let #(id, _frame) = pair
         let i = geometry.id_int(id)
         let ok = selectable_player(model, id)
-        let mark = case player_selected(model, id) {
-          True -> "ring-1 ring-white "
-          False -> ""
-        }
         html.button(
           [
             event.on_click(UserSelectedPlayer(id)),
             attribute.disabled(!ok),
             attribute.class(
-              "flex items-center gap-1 px-1.5 py-0.5 text-neutral-200 hover:opacity-70 disabled:opacity-30 disabled:cursor-not-allowed "
-              <> mark,
+              option_btn_class(
+                player_selected(model, id),
+                "flex items-center gap-1 rounded-sm px-1.5 py-0.5 disabled:opacity-30 disabled:cursor-not-allowed ",
+              ),
             ),
           ],
           [player_swatch_small(i), html.text(int.to_string(i))],
@@ -343,6 +358,41 @@ fn escaped_p(model: Model, id: PlayerId) -> Bool {
   list.contains(model.sim.escaped, id)
 }
 
+fn hp_bar(hp: Int) -> Element(Message) {
+  let cap = sim.agent_max_hp
+  let pct = int.min(100, int.max(0, hp * 100 / cap))
+  let pct_str = int.to_string(pct) <> "%"
+  html.div([attribute.class("flex flex-col gap-0.5")], [
+    html.div([attribute.class("text-neutral-500 text-[10px]")], [
+      html.text("hp"),
+    ]),
+    html.div([attribute.class("flex items-center gap-2")], [
+      html.div(
+        [
+          attribute.class(
+            "h-1.5 flex-1 min-w-0 rounded-sm border border-neutral-600 overflow-hidden",
+          ),
+        ],
+        [
+          html.div(
+            [
+              attribute.class("h-full rounded-[1px] bg-neutral-100"),
+              attribute.attribute("style", "width: " <> pct_str),
+            ],
+            [],
+          ),
+        ],
+      ),
+      html.span(
+        [attribute.class("text-neutral-400 tabular-nums shrink-0 text-[10px]")],
+        [
+          html.text(int.to_string(hp) <> "/" <> int.to_string(cap)),
+        ],
+      ),
+    ]),
+  ])
+}
+
 fn agent_strip(
   model: Model,
   id: PlayerId,
@@ -352,69 +402,73 @@ fn agent_strip(
   let i = geometry.id_int(id)
   let r10 = list_at(model.viz_r10, i)
   let r30 = list_at(model.viz_r30, i)
-  html.div([attribute.class("flex flex-col gap-1")], [
-    html.div([attribute.class("flex items-center gap-2 text-neutral-300")], [
-      player_swatch_header(i),
-      html.text("P" <> int.to_string(i)),
-    ]),
-    html.div([attribute.class("text-neutral-300")], [
-      html.text("hp " <> int.to_string(frame.hp)),
-    ]),
-    html.div([attribute.class("text-neutral-300")], [
-      html.text(
-        "cell "
-        <> int.to_string(frame.cell.x)
-        <> ","
-        <> int.to_string(frame.cell.y),
-      ),
-    ]),
-    html.div([attribute.class("text-neutral-300")], [
-      html.text("hd " <> dir8_str(frame.heading)),
-    ]),
-    case escaped_p(model, id) {
-      True ->
-        html.div([attribute.class("text-neutral-500")], [html.text("escaped")])
-      False -> html.div([], [])
-    },
-    html.div([attribute.class("flex flex-col gap-0.5")], [
-      html.div([attribute.class("text-neutral-500 text-[10px]")], [
-        html.text("rings"),
-      ]),
-      html.div([attribute.class("flex gap-1 items-center")], [
-        tiny_btn(
-          string.append("≤10", case r10 {
-            True -> "·"
-            False -> ""
-          }),
-          UserToggledR10(id),
+  html.div([attribute.class("flex flex-col gap-2")], [
+    html.div(
+      [attribute.class("flex flex-wrap items-start gap-x-4 gap-y-1")],
+      [
+        html.div(
+          [attribute.class("flex items-center gap-2 text-neutral-300 shrink-0")],
+          [
+            player_swatch_header(i),
+            html.text("P" <> int.to_string(i)),
+          ],
         ),
-      ]),
-      html.div([attribute.class("flex gap-1 items-center")], [
-        tiny_btn(
-          string.append("≤30", case r30 {
-            True -> "·"
-            False -> ""
-          }),
-          UserToggledR30(id),
+        html.div([attribute.class("w-28 shrink-0")], [hp_bar(frame.hp)]),
+        html.div(
+          [attribute.class("flex flex-col gap-0.5 text-neutral-300 text-[10px]")],
+          [
+            html.text(
+              "cell "
+              <> int.to_string(frame.cell.x)
+              <> ","
+              <> int.to_string(frame.cell.y),
+            ),
+            html.text("hd " <> dir8_str(frame.heading)),
+            case escaped_p(model, id) {
+              True ->
+                html.div([attribute.class("text-neutral-500")], [
+                  html.text("escaped"),
+                ])
+              False -> html.div([], [])
+            },
+          ],
         ),
-      ]),
-    ]),
-    html.div([attribute.class("flex flex-col gap-0.5")], [
-      html.div([attribute.class("text-neutral-500 text-[10px]")], [
-        html.text("move"),
-      ]),
-      html.div([], [move_pad(id, act.move, frame)]),
-    ]),
-    html.div([], [attack_pick(id, act.attack, frame)]),
+      ],
+    ),
+    html.div(
+      [attribute.class("flex flex-wrap items-start gap-x-4 gap-y-2")],
+      [
+        html.div([attribute.class("flex flex-col gap-0.5 shrink-0")], [
+          html.div([attribute.class("text-neutral-500 text-[10px]")], [
+            html.text("rings"),
+          ]),
+          html.div([attribute.class("flex flex-wrap gap-1 items-center")], [
+            tiny_btn("≤10", UserToggledR10(id), r10),
+            tiny_btn("≤30", UserToggledR30(id), r30),
+          ]),
+        ]),
+        html.div([attribute.class("flex flex-col gap-0.5 shrink-0")], [
+          html.div([attribute.class("text-neutral-500 text-[10px]")], [
+            html.text("move"),
+          ]),
+          html.div([], [move_pad(id, act.move, frame)]),
+        ]),
+        html.div([attribute.class("shrink-0")], [
+          attack_pick(id, act.attack, frame),
+        ]),
+      ],
+    ),
     sensor_pre(frame),
   ])
 }
 
-fn tiny_btn(label: String, msg: Message) -> Element(Message) {
+fn tiny_btn(label: String, msg: Message, on: Bool) -> Element(Message) {
   html.button(
     [
       event.on_click(msg),
-      attribute.class("px-1 py-0.5 text-neutral-200 hover:opacity-70"),
+      attribute.class(
+        option_btn_class(on, "rounded-sm px-1 py-0.5 "),
+      ),
     ],
     [html.text(label)],
   )
@@ -440,17 +494,17 @@ fn move_pad(
 
 fn stay_btn(id: PlayerId, sel: MoveIntent) -> Element(Message) {
   let on = case sel {
-    Stay -> "·"
-    Step(_) -> ""
+    Stay -> True
+    Step(_) -> False
   }
   html.button(
     [
       event.on_click(UserPickedMove(id, Stay)),
       attribute.class(
-        "px-1 py-0.5 text-neutral-200 hover:opacity-70 min-w-[1.5rem]",
+        option_btn_class(on, "rounded-sm px-1 py-0.5 min-w-[1.5rem] "),
       ),
     ],
-    [html.text(string.append("·", on))],
+    [html.text("·")],
   )
 }
 
@@ -465,19 +519,16 @@ fn dir_btn(
     Step(sd) -> sd == d
     Stay -> False
   }
-  let mark = case on {
-    True -> "●"
-    False -> ""
-  }
   html.button(
     [
       event.on_click(UserPickedMove(id, Step(d))),
       attribute.disabled(!ok),
       attribute.class(
-        "px-1 py-0.5 text-neutral-200 hover:opacity-70 min-w-[1.5rem] disabled:opacity-30",
+        option_btn_class(on, "rounded-sm px-1 py-0.5 min-w-[1.5rem] ")
+        <> " disabled:opacity-30 disabled:cursor-not-allowed",
       ),
     ],
-    [html.text(string.append(dir8_str(d), mark))],
+    [html.text(dir8_str(d))],
   )
 }
 
@@ -487,8 +538,8 @@ fn attack_pick(
   frame: AgentSensorFrame,
 ) -> Element(Message) {
   let decline_on = case sel {
-    NoAttack -> "●"
-    Target(_) -> ""
+    NoAttack -> True
+    Target(_) -> False
   }
   html.div([attribute.class("flex flex-col gap-0.5")], [
     html.div([attribute.class("text-neutral-500 text-[10px]")], [
@@ -499,10 +550,13 @@ fn attack_pick(
         [
           event.on_click(UserPickedAttack(id, NoAttack)),
           attribute.class(
-            "flex items-center gap-1 px-1 py-0.5 text-neutral-200 hover:opacity-70",
+            option_btn_class(
+              decline_on,
+              "flex items-center gap-1 rounded-sm px-1 py-0.5 ",
+            ),
           ),
         ],
-        [html.text(string.append("— none", decline_on))],
+        [html.text("— none")],
       ),
       fragment(
         list.map(frame.valid_attack_targets, fn(t) {
@@ -511,18 +565,17 @@ fn attack_pick(
             Target(x) -> x == t
             NoAttack -> False
           }
-          let m = case mark {
-            True -> " ●"
-            False -> ""
-          }
           html.button(
             [
               event.on_click(UserPickedAttack(id, Target(t))),
               attribute.class(
-                "flex items-center gap-1 px-1 py-0.5 text-neutral-200 hover:opacity-70",
+                option_btn_class(
+                  mark,
+                  "flex items-center gap-1 rounded-sm px-1 py-0.5 ",
+                ),
               ),
             ],
-            [player_swatch_small(tid), html.text(int.to_string(tid) <> m)],
+            [player_swatch_small(tid), html.text(int.to_string(tid))],
           )
         }),
       ),
@@ -531,50 +584,90 @@ fn attack_pick(
 }
 
 fn sensor_pre(frame: AgentSensorFrame) -> Element(Message) {
-  html.div([attribute.class("flex flex-col gap-1 text-[10px]")], [
-    html.div([attribute.class("text-neutral-500")], [html.text("objectives")]),
-    fragment(
-      list.map(frame.objectives, fn(o) {
-        let oid = geometry.id_int(o.owner)
-        html.div([attribute.class("flex items-center gap-1 text-neutral-400")], [
-          player_swatch_small(oid),
-          html.text(
-            "A"
-            <> int.to_string(oid)
-            <> " "
-            <> int.to_string(float.truncate(o.distance)),
-          ),
-        ])
-      }),
-    ),
-    html.div([attribute.class("text-neutral-500")], [html.text("visible")]),
-    fragment(
-      list.map(frame.visible_enemies, fn(v) {
-        let vid = geometry.id_int(v.enemy)
-        html.div([attribute.class("flex items-center gap-1 text-neutral-400")], [
-          player_swatch_small(vid),
-          html.text(
-            int.to_string(vid) <> " @" <> dir8_str(v.map_bearing),
-          ),
-        ])
-      }),
-    ),
-    html.div([attribute.class("text-neutral-500")], [html.text("incoming")]),
-    fragment(
-      list.map(frame.incoming, fn(i) {
-        let fid = geometry.id_int(i.from)
-        html.div([attribute.class("flex items-center gap-1 text-neutral-400")], [
-          player_swatch_small(fid),
-          html.text(
-            "<-"
-            <> int.to_string(fid)
-            <> " @"
-            <> dir8_str(i.map_bearing),
-          ),
-        ])
-      }),
-    ),
-  ])
+  html.div(
+    [attribute.class("flex flex-wrap items-start gap-x-4 gap-y-2 text-[10px]")],
+    [
+      html.div([attribute.class("flex min-w-[7rem] flex-col gap-1")], [
+        html.div([attribute.class("text-neutral-500")], [html.text("objectives")]),
+        fragment(
+          list.map(frame.objectives, fn(o) {
+            case o.owner == extraction_objective_owner {
+              True ->
+                html.div(
+                  [attribute.class("flex items-center gap-1 text-neutral-400")],
+                  [
+                    html.div(
+                      [
+                        attribute.class(
+                          "h-2 w-2 shrink-0 rounded-[1px] bg-white opacity-90",
+                        ),
+                      ],
+                      [],
+                    ),
+                    html.text(
+                      "exit "
+                      <> int.to_string(float.truncate(o.distance)),
+                    ),
+                  ],
+                )
+              False -> {
+                let oid = geometry.id_int(o.owner)
+                html.div(
+                  [attribute.class("flex items-center gap-1 text-neutral-400")],
+                  [
+                    player_swatch_small(oid),
+                    html.text(
+                      "A"
+                      <> int.to_string(oid)
+                      <> " "
+                      <> int.to_string(float.truncate(o.distance)),
+                    ),
+                  ],
+                )
+              }
+            }
+          }),
+        ),
+      ]),
+      html.div([attribute.class("flex min-w-[7rem] flex-col gap-1")], [
+        html.div([attribute.class("text-neutral-500")], [html.text("visible")]),
+        fragment(
+          list.map(frame.visible_enemies, fn(v) {
+            let vid = geometry.id_int(v.enemy)
+            html.div(
+              [attribute.class("flex items-center gap-1 text-neutral-400")],
+              [
+                player_swatch_small(vid),
+                html.text(
+                  int.to_string(vid) <> " @" <> dir8_str(v.map_bearing),
+                ),
+              ],
+            )
+          }),
+        ),
+      ]),
+      html.div([attribute.class("flex min-w-[7rem] flex-col gap-1")], [
+        html.div([attribute.class("text-neutral-500")], [html.text("incoming")]),
+        fragment(
+          list.map(frame.incoming, fn(i) {
+            let fid = geometry.id_int(i.from)
+            html.div(
+              [attribute.class("flex items-center gap-1 text-neutral-400")],
+              [
+                player_swatch_small(fid),
+                html.text(
+                  "<-"
+                  <> int.to_string(fid)
+                  <> " @"
+                  <> dir8_str(i.map_bearing),
+                ),
+              ],
+            )
+          }),
+        ),
+      ]),
+    ],
+  )
 }
 
 fn current_frames(model: Model) -> List(#(PlayerId, AgentSensorFrame)) {
