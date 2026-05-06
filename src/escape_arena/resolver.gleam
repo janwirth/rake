@@ -1,3 +1,5 @@
+import escape_arena/arena_config as ac
+import escape_arena/class_profile as profile
 import escape_arena/geometry
 import escape_arena/types.{
   type AgentAction, type AgentBody, type Cell, type Dir8, type PlayerId,
@@ -71,7 +73,16 @@ fn collect_damage(
               True ->
                 case act.attack {
                   NoAttack -> dm
-                  Target(t) -> add_damage(dm, t)
+                  Target(t) ->
+                    case find_body(agents, id) {
+                      Error(_) -> dm
+                      Ok(att) ->
+                        add_damage(
+                          dm,
+                          t,
+                          profile.stats(att.class).attack_damage,
+                        )
+                    }
                 }
             }
         }
@@ -79,12 +90,16 @@ fn collect_damage(
   })
 }
 
-fn add_damage(dm: Dict(PlayerId, Int), target: PlayerId) -> Dict(PlayerId, Int) {
+fn add_damage(
+  dm: Dict(PlayerId, Int),
+  target: PlayerId,
+  amount: Int,
+) -> Dict(PlayerId, Int) {
   let n = case dict.get(dm, target) {
     Ok(v) -> v
     Error(_) -> 0
   }
-  dict.insert(dm, target, n + 1)
+  dict.insert(dm, target, n + amount)
 }
 
 fn find_body(agents: List(AgentBody), id: PlayerId) -> Result(AgentBody, Nil) {
@@ -108,7 +123,9 @@ fn run_move_phase(
             case act.move {
               Stay -> #([a, ..out], hd)
               Step(d) -> {
-                let next_cell = geometry.step_cell(a.cell, d)
+                let steps = profile.stats(a.class).move_steps
+                let next_cell =
+                  step_cells(a.cell, d, steps, ac.width, ac.height)
                 let na = AgentBody(..a, cell: next_cell)
                 let hd2 = dict.insert(hd, a.id, d)
                 #([na, ..out], hd2)
@@ -168,4 +185,21 @@ fn compute_game_over(agents: List(AgentBody), escaped: List(PlayerId)) -> Bool {
 
 fn list_contains(ids: List(PlayerId), id: PlayerId) -> Bool {
   list.any(ids, fn(i) { i == id })
+}
+
+fn step_cells(cur: Cell, d: Dir8, remaining: Int, w: Int, h: Int) -> Cell {
+  case remaining <= 0 {
+    True -> cur
+    False -> {
+      let next = geometry.step_cell(cur, d)
+      case next.x >= 0
+        && next.y >= 0
+        && next.x < w
+        && next.y < h
+      {
+        False -> cur
+        True -> step_cells(next, d, remaining - 1, w, h)
+      }
+    }
+  }
 }

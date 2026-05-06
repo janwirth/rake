@@ -1,10 +1,13 @@
 import escape_arena/arena_config as ac
+import escape_arena/class_profile as profile
 import escape_arena/extraction
 import escape_arena/types.{
   type DecisionState, type Dir8, type PlayerId, type WorldSnapshot, AgentAction,
-  AgentBody, Cell, DecisionState, N, NoAttack, PlayerId as Pid, Stay,
-  WorldSnapshot,
+  type AgentClass, AgentBody, Assassin, Cell, DecisionState, N, NoAttack,
+  PlayerId as Pid, Scout, Stay, Tank, WorldSnapshot,
 }
+import gleam/crypto
+import gleam/int
 import gleam/dict.{type Dict}
 import gleam/list
 
@@ -12,8 +15,24 @@ import gleam/list
 pub const arena_width: Int = ac.width
 pub const arena_height: Int = ac.height
 
-/// Starting (and UI scale) max HP for agents in v0.
+/// Legacy cap for code that predates classes; prefer `frame.max_hp`.
 pub const agent_max_hp: Int = 10
+
+fn random_class() -> AgentClass {
+  case crypto.strong_random_bytes(1) {
+    <<b>> ->
+      case int.remainder(b, 3) {
+        Ok(0) -> Scout
+        Ok(1) -> Tank
+        _ -> Assassin
+      }
+    _ -> Scout
+  }
+}
+
+fn random_class_list() -> List(AgentClass) {
+  [random_class(), random_class(), random_class(), random_class()]
+}
 
 pub type SimState {
   SimState(
@@ -33,10 +52,12 @@ pub fn initial_snapshot() -> WorldSnapshot {
     #(Pid(2), Cell(5, max_y)),
     #(Pid(3), Cell(max_x, max_y)),
   ]
+  let classes = random_class_list()
   let agents =
-    list.map(anchors, fn(pair) {
-      let #(id, cell) = pair
-      AgentBody(id:, cell:, hp: agent_max_hp)
+    list.map(list.zip(anchors, classes), fn(pair) {
+      let #(#(id, cell), cls) = pair
+      let cap = profile.stats(cls).max_hp
+      AgentBody(id:, cell:, hp: cap, class: cls)
     })
   let extractions =
     list.map(anchors, fn(pair) {

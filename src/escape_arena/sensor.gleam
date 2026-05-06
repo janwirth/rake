@@ -1,3 +1,4 @@
+import escape_arena/class_profile as profile
 import escape_arena/geometry
 import escape_arena/types.{
   type AgentSensorFrame, type Cell, type Dir8, type OtherAnchor, type PlayerId,
@@ -49,6 +50,7 @@ fn build_frame(
     Ok(d) -> d
     Error(_) -> N
   }
+  let st = profile.stats(self_body.class)
   let foes =
     list.filter(world.agents, fn(a) {
       a.id != for_agent && agent_alive(a) && !list_contains_id(escaped, a.id)
@@ -57,7 +59,7 @@ fn build_frame(
     list.filter(foes, fn(a) {
       geometry.floored_distance_le(
         geometry.euclidean(self_body.cell, a.cell),
-        30,
+        st.detection_range,
       )
     })
   let visible_enemies =
@@ -69,14 +71,17 @@ fn build_frame(
         cell: enemy.cell,
         distance: dist,
         map_bearing: world_toward,
-        in_attack_range: geometry.floored_distance_le(dist, 10),
+        in_attack_range: geometry.floored_distance_le(
+          dist,
+          st.attack_range,
+        ),
       )
     })
   let incoming_enemies =
     list.filter(foes, fn(a) {
       geometry.floored_distance_le(
         geometry.euclidean(self_body.cell, a.cell),
-        10,
+        st.attack_range,
       )
     })
   let incoming =
@@ -95,7 +100,7 @@ fn build_frame(
       case
         geometry.floored_distance_le(
           geometry.euclidean(self_body.cell, a.cell),
-          10,
+          st.attack_range,
         )
       {
         True -> Ok(a.id)
@@ -106,12 +111,16 @@ fn build_frame(
     self: for_agent,
     cell: self_body.cell,
     hp: self_body.hp,
+    max_hp: st.max_hp,
+    agent_class: self_body.class,
     heading:,
     objectives:,
     visible_enemies:,
     incoming:,
     valid_moves: geometry.valid_moves_from(self_body.cell),
     valid_attack_targets: valid_attacks,
+    detection_range: st.detection_range,
+    attack_range: st.attack_range,
   )
 }
 

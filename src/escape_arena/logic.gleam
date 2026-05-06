@@ -1,4 +1,5 @@
 import escape_arena/arena_map_features
+import escape_arena/class_profile as class_profile
 import escape_arena/geometry
 import escape_arena/naive_ai
 import escape_arena/pipeline
@@ -472,8 +473,8 @@ fn escaped_p(model: Model, id: PlayerId) -> Bool {
   list.contains(model.sim.escaped, id)
 }
 
-fn hp_bar(hp: Int) -> Element(Message) {
-  let cap = sim.agent_max_hp
+fn hp_bar(hp: Int, max_hp: Int) -> Element(Message) {
+  let cap = int.max(1, max_hp)
   let pct = int.min(100, int.max(0, hp * 100 / cap))
   let pct_str = int.to_string(pct) <> "%"
   html.div([attribute.class("flex flex-col gap-0.5")], [
@@ -524,10 +525,21 @@ fn agent_strip(
           [attribute.class("flex items-center gap-2 text-neutral-300 shrink-0")],
           [
             player_swatch_header(i),
-            html.text("P" <> int.to_string(i)),
+            html.div([attribute.class("flex flex-col leading-tight")], [
+              html.text("P" <> int.to_string(i)),
+              html.span([attribute.class("text-neutral-500 text-[10px]")], [
+                html.text(
+                  class_profile.class_title(frame.agent_class)
+                  <> " · "
+                  <> class_profile.class_motto(frame.agent_class),
+                ),
+              ]),
+            ]),
           ],
         ),
-        html.div([attribute.class("w-28 shrink-0")], [hp_bar(frame.hp)]),
+        html.div([attribute.class("w-28 shrink-0")], [
+          hp_bar(frame.hp, frame.max_hp),
+        ]),
         html.div(
           [attribute.class("flex flex-col gap-0.5 text-neutral-300 text-[10px]")],
           [
@@ -557,8 +569,16 @@ fn agent_strip(
             html.text("rings"),
           ]),
           html.div([attribute.class("flex flex-wrap gap-1 items-center")], [
-            tiny_btn("≤10", UserToggledR10(id), r10),
-            tiny_btn("≤30", UserToggledR30(id), r30),
+            tiny_btn(
+              "≤" <> int.to_string(frame.attack_range),
+              UserToggledR10(id),
+              r10,
+            ),
+            tiny_btn(
+              "≤" <> int.to_string(frame.detection_range),
+              UserToggledR30(id),
+              r30,
+            ),
           ]),
         ]),
         html.div([attribute.class("flex flex-col gap-0.5 shrink-0")], [

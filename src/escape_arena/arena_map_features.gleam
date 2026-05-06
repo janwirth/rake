@@ -1,3 +1,4 @@
+import escape_arena/class_profile as profile
 import escape_arena/geometry
 import escape_arena/types.{
   type AgentBody, type Cell, type DecisionState, type Dir8, type PlayerId,
@@ -116,6 +117,7 @@ fn sensor_rings(
         let i = geometry.id_int(a.id)
         let c = to_grid_cell(a.cell)
         let hex = examples.demo_player_color(i)
+        let st = profile.stats(a.class)
         let r30_op = case list_at(viz_r30, i) {
           True -> 0.22
           False -> 0.11
@@ -125,8 +127,8 @@ fn sensor_rings(
           False -> 0.18
         }
         [
-          range_outline_ring(c, 30.0, hex, r30_op),
-          range_outline_ring(c, 10.0, hex, r10_op),
+          range_outline_ring(c, int.to_float(st.detection_range), hex, r30_op),
+          range_outline_ring(c, int.to_float(st.attack_range), hex, r10_op),
         ]
       }
     }

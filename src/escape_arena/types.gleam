@@ -24,8 +24,14 @@ pub type Dir8 {
   NW
 }
 
+pub type AgentClass {
+  Scout
+  Tank
+  Assassin
+}
+
 pub type AgentBody {
-  AgentBody(id: PlayerId, cell: Cell, hp: Int)
+  AgentBody(id: PlayerId, cell: Cell, hp: Int, class: AgentClass)
 }
 
 /// Derived: `body.hp > 0` (never store a redundant `alive` flag)
@@ -50,7 +56,7 @@ pub type OtherAnchor {
   OtherAnchor(owner: PlayerId, anchor: Cell, distance: Float)
 }
 
-/// Enemy seen in sensor radius (30), Euclidean from `self`
+/// Enemy seen in this agent’s sensor disc (`floor(dist) ≤ detection_range`).
 pub type SensorContact {
   SensorContact(
     enemy: PlayerId,
@@ -62,7 +68,7 @@ pub type SensorContact {
   )
 }
 
-/// Opponent that can strike this agent (distance ≤ 10); map-fixed bearing
+/// Opponent within this agent’s strike distance (`floor(dist) ≤ attack_range`)
 pub type IncomingThreat {
   IncomingThreat(
     from: PlayerId,
@@ -78,6 +84,9 @@ pub type AgentSensorFrame {
     self: PlayerId,
     cell: Cell,
     hp: Int,
+    /// Max HP for this agent’s class (HP bar, re-rolls on reset only).
+    max_hp: Int,
+    agent_class: AgentClass,
     /// Last *applied* `Step` direction for repeat/display; if never stepped, use `N`
     heading: Dir8,
     objectives: List(OtherAnchor),
@@ -85,6 +94,10 @@ pub type AgentSensorFrame {
     incoming: List(IncomingThreat),
     valid_moves: List(Dir8),
     valid_attack_targets: List(PlayerId),
+    /// Sensor disc: `floor(dist) ≤ detection_range`
+    detection_range: Int,
+    /// Strike disc: `floor(dist) ≤ attack_range`
+    attack_range: Int,
   )
 }
 
