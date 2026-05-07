@@ -2,7 +2,9 @@ import escape_arena/arena_map_features
 import escape_arena/class_profile as class_profile
 import escape_arena/geometry
 import escape_arena/naive_ai
+import escape_arena/players_config
 import escape_arena/pipeline
+import escape_arena/rejoin
 import escape_arena/sensor
 import escape_arena/state as sim
 import escape_arena/types.{
@@ -11,10 +13,12 @@ import escape_arena/types.{
   DecisionState, E, N, NE, NW, NoAttack, PlayerId as Pid, S, SE, SW, Stay,
   Step, Target, W, extraction_objective_owner,
 }
+import gleam/dict
 import gleam/float
 import gleam/int
 import gleam/list
 import gleam/order
+import gleam/io
 import gleam/erlang/process
 import lustre/attribute
 import lustre/effect.{type Effect, from, none}
@@ -34,13 +38,15 @@ pub type Model {
     selected: PlayerId,
     /// 0 = off; otherwise simulation steps per second when autoplay runs.
     autoplay_ticks_per_sec: Int,
+    /// Bumps when autoplay is (re)started so duplicate timers from repeated clicks are ignored.
+    autoplay_generation: Int,
   )
 }
 
 pub opaque type Message {
   UserClickedStep
   UserClickedReset
-  AutoplayTick
+  AutoplayTick(Int)
   UserSetAutoplaySpeed(Int)
   UserSelectedPlayer(PlayerId)
   UserStrategyMapPicked(String)
@@ -49,6 +55,7 @@ pub opaque type Message {
   UserPickedMove(PlayerId, MoveIntent)
   UserPickedAttack(PlayerId, AttackIntent)
   DevRerenderView
+  RejoinTick
 }
 
 pub fn dev_rerender_message() -> Message {
@@ -56,17 +63,27 @@ pub fn dev_rerender_message() -> Message {
 }
 
 pub fn init(_: Nil) -> #(Model, Effect(Message)) {
-  let sim = sim.initial_sim()
+  io.println("[rake_poc] logic.init: start")
+  let roster = players_config.load_roster()
+  let sim = sim.initial_sim(roster)
+  io.println("[rake_poc] logic.init: ai_decisions()…")
+  let decisions = ai_decisions(sim)
+  io.println("[rake_poc] logic.init: complete (model ready)")
+  let viz = list.repeat(False, rejoin.max_players_on_map)
   #(
     Model(
       sim:,
-      decisions: ai_decisions(sim),
-      viz_r10: [False, False, False, False],
-      viz_r30: [False, False, False, False],
-      selected: Pid(0),
+      decisions:,
+      viz_r10: viz,
+      viz_r30: viz,
+      selected: case sim.roster {
+        [first, ..] -> first.id
+        [] -> Pid(0)
+      },
       autoplay_ticks_per_sec: 0,
+      autoplay_generation: 0,
     ),
-    none(),
+    schedule_rejoin_tick(),
   )
 }
 
@@ -76,16 +93,28 @@ fn ai_decisions(sim: sim.SimState) -> DecisionState {
       sim.snapshot,
       sim.escaped,
       sim.headings,
-      sim.game_over,
+      sim.roster_player_ids(sim.roster),
     )
   naive_ai.decisions_from_frames(
     sim.snapshot,
     sim.escaped,
     batch.frames,
+    sim.roster,
   )
 }
 
-fn schedule_autoplay_tick(ticks_per_sec: Int) -> Effect(Message) {
+fn schedule_rejoin_tick() -> Effect(Message) {
+  from(fn(dispatch) {
+    let _ =
+      process.spawn_unlinked(fn() {
+        process.sleep(rejoin.rejoin_tick_ms)
+        dispatch(RejoinTick)
+      })
+    Nil
+  })
+}
+
+fn schedule_autoplay_tick(ticks_per_sec: Int, generation: Int) -> Effect(Message) {
   case ticks_per_sec > 0 {
     False -> none()
     True -> {
@@ -94,7 +123,7 @@ fn schedule_autoplay_tick(ticks_per_sec: Int) -> Effect(Message) {
         let _ =
           process.spawn_unlinked(fn() {
             process.sleep(ms)
-            dispatch(AutoplayTick)
+            dispatch(AutoplayTick(generation))
           })
         Nil
       })
@@ -103,44 +132,57 @@ fn schedule_autoplay_tick(ticks_per_sec: Int) -> Effect(Message) {
 }
 
 fn advance_step(model: Model) -> Model {
-  case model.sim.game_over {
-    True -> model
-    False -> {
-      let sim = pipeline.step(model.sim, model.decisions)
-      Model(..model, sim:, decisions: ai_decisions(sim))
-      |> normalize_selection
-    }
-  }
+  let sim = pipeline.step(model.sim, model.decisions)
+  Model(..model, sim:, decisions: ai_decisions(sim))
+  |> normalize_selection
 }
 
 pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     DevRerenderView -> #(model, none())
     UserClickedReset -> init(Nil)
-    AutoplayTick ->
+    RejoinTick -> {
+      let sim2 = rejoin.try_timed_join(model.sim)
+      let m =
+        Model(..model, sim: sim2, decisions: ai_decisions(sim2))
+        |> normalize_selection
+      #(m, schedule_rejoin_tick())
+    }
+    AutoplayTick(gen) ->
       case model.autoplay_ticks_per_sec {
         0 -> #(model, none())
         _ ->
-          case model.sim.game_over {
-            True -> #(
-              Model(..model, autoplay_ticks_per_sec: 0),
-              none(),
-            )
-            False -> {
+          case gen == model.autoplay_generation {
+            False -> #(model, none())
+            True -> {
               let m = advance_step(model)
-              #(m, schedule_autoplay_tick(m.autoplay_ticks_per_sec))
+              #(
+                m,
+                schedule_autoplay_tick(m.autoplay_ticks_per_sec, gen),
+              )
             }
           }
       }
     UserSetAutoplaySpeed(rate) -> {
-      let m = Model(..model, autoplay_ticks_per_sec: rate)
+      let gen = model.autoplay_generation + 1
       case rate {
-        0 -> #(m, none())
-        _ ->
-          case m.sim.game_over {
-            True -> #(m, none())
-            False -> #(m, schedule_autoplay_tick(rate))
-          }
+        0 -> #(
+          Model(
+            ..model,
+            autoplay_ticks_per_sec: 0,
+            autoplay_generation: gen,
+          ),
+          none(),
+        )
+        _ -> {
+          let m =
+            Model(
+              ..model,
+              autoplay_ticks_per_sec: rate,
+              autoplay_generation: gen,
+            )
+          #(m, schedule_autoplay_tick(rate, gen))
+        }
       }
     }
     UserClickedStep -> #(advance_step(model), none())
@@ -152,7 +194,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     UserStrategyMapPicked(s) ->
       case int.parse(s) {
         Ok(i) ->
-          case i >= 0 && i <= 3 {
+          case i >= 0 && i < rejoin.max_players_on_map {
             True -> {
               let id = Pid(i)
               case selectable_player(model, id) {
@@ -289,23 +331,16 @@ pub fn view(model: Model) -> Element(Message) {
   ])
 }
 
-fn step_ctrl(model: Model) -> Element(Message) {
-  let label = case model.sim.game_over {
-    True -> "Over"
-    False -> "Step"
-  }
+fn step_ctrl(_model: Model) -> Element(Message) {
   let btn_class =
     "rounded-sm border border-neutral-600 bg-neutral-900 px-2 py-1 text-neutral-100 hover:opacity-80"
   html.div([attribute.class("flex items-center gap-2")], [
     html.button(
       [
         event.on_click(UserClickedStep),
-        attribute.class(
-          btn_class <> " disabled:cursor-not-allowed disabled:opacity-40",
-        ),
-        attribute.disabled(model.sim.game_over),
+        attribute.class(btn_class <> " disabled:cursor-not-allowed disabled:opacity-40"),
       ],
-      [html.text(label)],
+      [html.text("Step")],
     ),
     html.button(
       [event.on_click(UserClickedReset), attribute.class(btn_class)],
@@ -315,9 +350,14 @@ fn step_ctrl(model: Model) -> Element(Message) {
 }
 
 fn autoplay_ctrl(model: Model) -> Element(Message) {
+  let now =
+    case model.autoplay_ticks_per_sec {
+      0 -> "off"
+      n -> int.to_string(n) <> "/s"
+    }
   html.div([attribute.class("flex flex-col items-end gap-0.5")], [
     html.span([attribute.class("text-[10px] text-neutral-500")], [
-      html.text("autoplay / s"),
+      html.text("autoplay: " <> now),
     ]),
     html.div([attribute.class("flex flex-wrap items-center justify-end gap-1")], [
       autoplay_speed_btn(model, 0, "off"),
@@ -347,6 +387,80 @@ fn map_and_sidebar(model: Model) -> Element(Message) {
   html.div(
     [attribute.class("mt-2 flex flex-wrap items-start gap-3")],
     [map_block(model), selected_player_sidebar(model)],
+  )
+}
+
+fn roster_display_name(model: Model, id: PlayerId) -> String {
+  case list.find(model.sim.roster, fn(r) { r.id == id }) {
+    Ok(r) -> r.display_name
+    Error(_) -> "P" <> int.to_string(geometry.id_int(id))
+  }
+}
+
+fn score_for_player(s: sim.SimState, id: PlayerId) -> Int {
+  case dict.get(s.scores, id) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+
+fn leaderboard_ranked(model: Model) -> List(#(PlayerId, Int)) {
+  let ids = sim.roster_player_ids(model.sim.roster)
+  let pairs = list.map(ids, fn(pi) { #(pi, score_for_player(model.sim, pi)) })
+  list.sort(pairs, fn(a, b) {
+    case int.compare(b.1, a.1) {
+      order.Lt -> order.Lt
+      order.Gt -> order.Gt
+      order.Eq -> geometry.compare_player_id(a.0, b.0)
+    }
+  })
+}
+
+fn leaderboard_panel(model: Model) -> Element(Message) {
+  html.div(
+    [
+      attribute.class(
+        "mb-1 flex flex-col gap-0.5 border-b border-neutral-800 pb-2",
+      ),
+    ],
+    [
+      html.div(
+        [attribute.class("text-[10px] text-neutral-500")],
+        [html.text("leaderboard")],
+      ),
+      fragment(
+        list.index_map(leaderboard_ranked(model), fn(entry, rank) {
+          let #(id, sc) = entry
+          let i = geometry.id_int(id)
+          html.div(
+            [
+              attribute.class(
+                "flex items-center gap-1.5 text-[11px] tabular-nums",
+              ),
+            ],
+            [
+              html.span(
+                [attribute.class("w-3 shrink-0 text-neutral-500")],
+                [html.text(int.to_string(rank + 1))],
+              ),
+              player_swatch_small(i),
+              html.span(
+                [attribute.class("min-w-0 truncate")],
+                [html.text(roster_display_name(model, id))],
+              ),
+              html.span(
+                [attribute.class("shrink-0 text-neutral-500")],
+                [html.text("P" <> int.to_string(i))],
+              ),
+              html.span(
+                [attribute.class("ml-auto text-neutral-300")],
+                [html.text(int.to_string(sc))],
+              ),
+            ],
+          )
+        }),
+      ),
+    ],
   )
 }
 
@@ -385,6 +499,7 @@ fn selected_player_sidebar(model: Model) -> Element(Message) {
       ),
     ],
     [
+      leaderboard_panel(model),
       roster_picker(model),
       fragment(
         list.index_map(current_frames(model), fn(pair, ix) {
@@ -443,6 +558,7 @@ fn player_cell_class(pid: Int) -> String {
     1 -> "bg-sky-400"
     2 -> "bg-fuchsia-400"
     3 -> "bg-lime-400"
+    4 -> "bg-rose-400"
     _ -> "bg-neutral-500"
   }
 }
@@ -543,6 +659,7 @@ fn agent_strip(
         html.div(
           [attribute.class("flex flex-col gap-0.5 text-neutral-300 text-[10px]")],
           [
+            html.text("res " <> int.to_string(frame.resources_carried)),
             html.text(
               "cell "
               <> int.to_string(frame.cell.x)
@@ -722,6 +839,40 @@ fn sensor_pre(frame: AgentSensorFrame) -> Element(Message) {
     [attribute.class("flex flex-wrap items-start gap-x-4 gap-y-2 text-[10px]")],
     [
       html.div([attribute.class("flex min-w-[7rem] flex-col gap-1")], [
+        html.div([attribute.class("text-neutral-500")], [html.text("resources")]),
+        html.div(
+          [attribute.class("text-neutral-400 tabular-nums")],
+          [html.text("carry " <> int.to_string(frame.resources_carried))],
+        ),
+        fragment(
+          list.map(frame.visible_resource_piles, fn(t) {
+            let #(c, amt, d) = t
+            html.div(
+              [attribute.class("flex items-center gap-1 text-neutral-400")],
+              [
+                html.div(
+                  [
+                    attribute.class(
+                      "h-2 w-2 shrink-0 rounded-[1px] bg-white opacity-80",
+                    ),
+                  ],
+                  [],
+                ),
+                html.text(
+                  int.to_string(c.x)
+                  <> ","
+                  <> int.to_string(c.y)
+                  <> " ×"
+                  <> int.to_string(amt)
+                  <> " "
+                  <> int.to_string(float.truncate(d)),
+                ),
+              ],
+            )
+          }),
+        ),
+      ]),
+      html.div([attribute.class("flex min-w-[7rem] flex-col gap-1")], [
         html.div([attribute.class("text-neutral-500")], [html.text("objectives")]),
         fragment(
           list.map(frame.objectives, fn(o) {
@@ -810,7 +961,7 @@ fn current_frames(model: Model) -> List(#(PlayerId, AgentSensorFrame)) {
       model.sim.snapshot,
       model.sim.escaped,
       model.sim.headings,
-      model.sim.game_over,
+      sim.roster_player_ids(model.sim.roster),
     )
   batch.frames
 }

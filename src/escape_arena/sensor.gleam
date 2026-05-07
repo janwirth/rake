@@ -2,9 +2,9 @@ import escape_arena/class_profile as profile
 import escape_arena/geometry
 import escape_arena/types.{
   type AgentSensorFrame, type Cell, type Dir8, type OtherAnchor, type PlayerId,
-  type SensorBatchOutput, type SensorInput, type SensorOutput,
+  type ResourcePile, type SensorBatchOutput, type SensorInput, type SensorOutput,
   type WorldSnapshot, AgentSensorFrame, IncomingThreat, N, OtherAnchor,
-  PlayerId as Pid, SensorBatchOutput, SensorContact, SensorOutput, SystemStatus,
+  SensorBatchOutput, SensorContact, SensorOutput, SystemStatus,
   extraction_objective_owner,
   agent_alive,
 }
@@ -24,17 +24,14 @@ pub fn sensor_batch(
   snapshot: WorldSnapshot,
   escaped: List(PlayerId),
   headings: Dict(PlayerId, Dir8),
-  game_over: Bool,
+  player_ids: List(PlayerId),
 ) -> SensorBatchOutput {
   let frames =
-    all_ids()
-    |> list.map(fn(id) { #(id, build_frame(snapshot, id, headings, escaped)) })
-  let system = SystemStatus(snapshot:, escaped:, game_over:)
+    list.map(player_ids, fn(id) {
+      #(id, build_frame(snapshot, id, headings, escaped))
+    })
+  let system = SystemStatus(snapshot:, escaped:)
   SensorBatchOutput(system:, frames:)
-}
-
-fn all_ids() -> List(PlayerId) {
-  [Pid(0), Pid(1), Pid(2), Pid(3)]
 }
 
 fn build_frame(
@@ -107,6 +104,7 @@ fn build_frame(
         False -> Error(Nil)
       }
     })
+  let visible_piles = visible_resources(self_body.cell, world.resources, st.detection_range)
   AgentSensorFrame(
     self: for_agent,
     cell: self_body.cell,
@@ -121,11 +119,27 @@ fn build_frame(
     valid_attack_targets: valid_attacks,
     detection_range: st.detection_range,
     attack_range: st.attack_range,
+    resources_carried: self_body.resources,
+    visible_resource_piles: visible_piles,
   )
 }
 
 fn list_contains_id(ids: List(PlayerId), id: PlayerId) -> Bool {
   list.any(ids, fn(i) { i == id })
+}
+
+fn visible_resources(
+  self_cell: Cell,
+  piles: List(ResourcePile),
+  detection_range: Int,
+) -> List(#(Cell, Int, Float)) {
+  list.filter_map(piles, fn(p) {
+    let dist = geometry.euclidean(self_cell, p.cell)
+    case geometry.floored_distance_le(dist, detection_range) {
+      False -> Error(Nil)
+      True -> Ok(#(p.cell, p.amount, dist))
+    }
+  })
 }
 
 fn build_objectives(

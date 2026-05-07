@@ -1,8 +1,14 @@
 //// Types from SPEC.md — contract for sensors, decisions, resolver.
 
-/// Newtype; values `PlayerId(0)` .. `PlayerId(3)` in v0
+/// Newtype; numeric ids are typically `0`..`4` (up to five players on the map).
 pub type PlayerId {
   PlayerId(Int)
+}
+
+/// Why this agent is waiting to re-enter the arena (timed join queue).
+pub type RejoinReason {
+  RejoinFromDeath
+  RejoinFromEscape
 }
 
 /// Sentinel `PlayerId` for [`OtherAnchor`] rows that mark the personal extraction tile.
@@ -30,8 +36,24 @@ pub type AgentClass {
   Assassin
 }
 
+/// One configured contestant from `players.json` (id, class, moniker, loot cap before heading home).
+pub type RosterEntry {
+  RosterEntry(
+    id: PlayerId,
+    class: AgentClass,
+    display_name: String,
+    /// At or above this carried amount, naive AI prioritizes extraction over new pickups.
+    exit_resource_threshold: Int,
+  )
+}
+
+/// Neutral pickup on the map; any living agent can collect by entering the cell.
+pub type ResourcePile {
+  ResourcePile(cell: Cell, amount: Int)
+}
+
 pub type AgentBody {
-  AgentBody(id: PlayerId, cell: Cell, hp: Int, class: AgentClass)
+  AgentBody(id: PlayerId, cell: Cell, hp: Int, class: AgentClass, resources: Int)
 }
 
 /// Derived: `body.hp > 0` (never store a redundant `alive` flag)
@@ -48,6 +70,8 @@ pub type WorldSnapshot {
     anchors: List(#(PlayerId, Cell)),
     /// Per-player extraction cell (≥70 Euclidean from that player's spawn).
     extractions: List(#(PlayerId, Cell)),
+    /// Shared resource pickups (not owned by any player).
+    resources: List(ResourcePile),
   )
 }
 
@@ -98,15 +122,18 @@ pub type AgentSensorFrame {
     detection_range: Int,
     /// Strike disc: `floor(dist) ≤ attack_range`
     attack_range: Int,
+    /// Units this agent is carrying (dropped on death, gathered from piles).
+    resources_carried: Int,
+    /// Piles visible in the sensor disc: `(cell, amount, distance)`.
+    visible_resource_piles: List(#(Cell, Int, Float)),
   )
 }
 
-/// Global HUD / orchestration (derive `game_over` from `escaped` + rules as needed)
+/// Global HUD / orchestration snapshot for sensors.
 pub type SystemStatus {
   SystemStatus(
     snapshot: WorldSnapshot,
     escaped: List(PlayerId),
-    game_over: Bool,
   )
 }
 

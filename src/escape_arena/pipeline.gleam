@@ -9,31 +9,35 @@ import escape_arena/types.{
 import gleam/list
 
 pub fn step(sim: SimState, decisions: DecisionState) -> SimState {
-  case sim.game_over {
-    True -> sim
-    False -> {
-      let decisions = sanitize(decisions, sim.snapshot, sim.escaped)
-      let batch =
-        sensor.sensor_batch(
-          sim.snapshot,
-          sim.escaped,
-          sim.headings,
-          sim.game_over,
-        )
-      let perception = list.map(batch.frames, fn(p) { p.1 })
-      let input =
-        ActionModuleInput(world: sim.snapshot, perception:, decisions:)
-      let out = action_module.run(input)
-      let res =
-        resolver.resolve(sim.snapshot, sim.escaped, sim.headings, out.by_agent)
-      SimState(
-        snapshot: res.snapshot,
-        escaped: res.escaped,
-        headings: res.headings,
-        game_over: res.game_over,
-      )
-    }
-  }
+  let decisions = sanitize(decisions, sim.snapshot, sim.escaped)
+  let batch =
+    sensor.sensor_batch(
+      sim.snapshot,
+      sim.escaped,
+      sim.headings,
+      state.roster_player_ids(sim.roster),
+    )
+  let perception = list.map(batch.frames, fn(p) { p.1 })
+  let input =
+    ActionModuleInput(world: sim.snapshot, perception:, decisions:)
+  let out = action_module.run(input)
+  let res =
+    resolver.resolve(
+      sim.snapshot,
+      sim.escaped,
+      sim.headings,
+      out.by_agent,
+      sim.scores,
+      sim.rejoin_queue,
+    )
+  SimState(
+    snapshot: res.snapshot,
+    escaped: res.escaped,
+    headings: res.headings,
+    scores: res.scores,
+    roster: sim.roster,
+    rejoin_queue: res.rejoin_queue,
+  )
 }
 
 fn sanitize(

@@ -1,0 +1,34 @@
+{
+  "players": [
+    {
+      "id": 0,
+      "class": "Scout",
+      "name": "Vesper Kline",
+      "exit_resource_threshold": 52
+    },
+    {
+      "id": 1,
+      "class": "Tank",
+      "name": "Bruno Morrow",
+      "exit_resource_threshold": 33
+    },
+    {
+      "id": 2,
+      "class": "Assassin",
+      "name": "Nyx Calder",
+      "exit_resource_threshold": 39
+    },
+    {
+      "id": 3,
+      "class": "Scout",
+      "name": "Juno Wex",
+      "exit_resource_threshold": 46
+    },
+    {
+      "id": 4,
+      "class": "Tank",
+      "name": "Mara Holt",
+      "exit_resource_threshold": 26
+    }
+  ]
+}

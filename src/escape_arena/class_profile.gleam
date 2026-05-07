@@ -15,25 +15,25 @@ pub fn stats(c: AgentClass) -> ClassStats {
     Scout ->
       ClassStats(
         max_hp: 10,
-        detection_range: 38,
+        detection_range: 48,
         attack_range: 6,
         attack_damage: 1,
-        move_steps: 2,
+        move_steps: 3,
       )
     Tank ->
       ClassStats(
         max_hp: 16,
         detection_range: 18,
         attack_range: 10,
-        attack_damage: 2,
-        move_steps: 1,
+        attack_damage: 1,
+        move_steps: 2,
       )
     Assassin ->
       ClassStats(
         max_hp: 8,
         detection_range: 34,
         attack_range: 3,
-        attack_damage: 2,
+        attack_damage: 7,
         move_steps: 2,
       )
   }

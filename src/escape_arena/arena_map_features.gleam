@@ -2,7 +2,7 @@ import escape_arena/class_profile as profile
 import escape_arena/geometry
 import escape_arena/types.{
   type AgentBody, type Cell, type DecisionState, type Dir8, type PlayerId,
-  type WorldSnapshot, NoAttack, Stay, Step, Target,
+  type ResourcePile, type WorldSnapshot, NoAttack, Stay, Step, Target,
 }
 import gleam/int
 import gleam/list
@@ -23,6 +23,7 @@ pub fn arena_features(
   let rings =
     list.flatten([
       anchor_rings(snapshot.anchors),
+      resource_rings(snapshot.resources),
       corpse_rings(snapshot.agents, escaped),
       sensor_rings(snapshot.agents, escaped, viz_r10, viz_r30),
     ])
@@ -37,7 +38,8 @@ pub fn arena_features(
     let agents_sel =
       player_selectables(snapshot.agents, escaped, selected)
     let exit_sels = list.map(snapshot.extractions, extraction_selectable)
-    list.append(exit_sels, agents_sel)
+    let res_sels = list.map(snapshot.resources, resource_selectable)
+    list.append(list.append(res_sels, exit_sels), agents_sel)
   }
   sm.Features(
     lines: [],
@@ -50,6 +52,29 @@ pub fn arena_features(
 
 fn to_grid_cell(c: Cell) -> sm.Cell {
   sm.Cell(c.x, c.y)
+}
+
+fn resource_rings(piles: List(ResourcePile)) -> List(sm.Ring) {
+  list.map(piles, fn(p) {
+    sm.Ring(
+      center: to_grid_cell(p.cell),
+      radius_outer: 0.32,
+      radius_inner: 0.0,
+      color: "#ffffff",
+      opacity: 0.35,
+    )
+  })
+}
+
+fn resource_selectable(pile: ResourcePile) -> sm.Selectable {
+  sm.Selectable(
+    id: "res-" <> int.to_string(pile.cell.x) <> "-" <> int.to_string(pile.cell.y),
+    position: to_grid_cell(pile.cell),
+    color: "#ffffff",
+    opacity: 0.75,
+    style: sm.Circle,
+    label: int.to_string(pile.amount),
+  )
 }
 
 fn extraction_selectable(pair: #(PlayerId, Cell)) -> sm.Selectable {
